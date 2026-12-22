@@ -8,7 +8,7 @@ const OwnerAdmin=(()=>{
  CONFIG.HOME_BROWSE_API_BASE=base+'/browse';
  let user=null, started=false;
  const message=(s)=>{let el=document.getElementById('owner-auth-error');if(!el){el=document.createElement('p');el.id='owner-auth-error';el.setAttribute('role','status');document.getElementById('adm-auth').append(el);}el.textContent=s;};
- const request=async(path,opts={})=>{const r=await fetch(base+path,{credentials:'same-origin',...opts});const d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||'Erro HTTP '+r.status);e.status=r.status;throw e;}return d;};
+ const request=async(path,opts={})=>{const r=await fetch(base+path,{credentials:'same-origin',cache:'no-store',...opts});const d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||'Erro HTTP '+r.status);e.status=r.status;throw e;}return d;};
  const googleReady=()=>new Promise((resolve,reject)=>{if(window.google?.accounts?.id)return resolve();const script=Array.from(document.scripts).find(s=>s.src.includes('accounts.google.com/gsi/client'));const timer=setTimeout(()=>reject(new Error('O login do Google não carregou. Atualize a página.')),12000);script?.addEventListener('load',()=>{clearTimeout(timer);resolve();},{once:true});script?.addEventListener('error',()=>{clearTimeout(timer);reject(new Error('O login do Google não carregou.'));},{once:true});});
  const session={
   get user(){return user;},
@@ -31,7 +31,7 @@ const OwnerAdmin=(()=>{
    const dest=new URL(url,location.origin);
    if(dest.origin!==location.origin||!dest.pathname.startsWith('/api/owner/'))return Response.json({error:'Servidor externo bloqueado para operações administrativas.'},{status:400});
    const headers=new Headers(options.headers||{});headers.delete('Authorization');
-   const r=await fetch(dest,{...options,headers,credentials:'same-origin'});
+   const r=await fetch(dest,{...options,headers,credentials:'same-origin',cache:'no-store'});
    if(r.status===401){user=null;location.reload();}
    return r;
   }

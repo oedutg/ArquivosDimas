@@ -1419,6 +1419,7 @@ function switchPanel(name) {
     window.scrollTo(0, 0);
     document.querySelector(`.adm-nav-item[data-panel="${name}"]`)?.classList.add('active');
 
+    if (name === 'orders' && !admEditorOpen()) void loadOrders();
     if (name === 'mp-settings') {
         loadMpSettings();
         checkHealth();
@@ -1479,20 +1480,44 @@ function showDashboard() {
 session.restore().then(ok => { if (ok) showDashboard(); else session.login({onSuccess:showDashboard}); });
 
 // ── Carregar pedidos ───────────────────────────────────────────────────────
+let ordersLoading = false;
 async function loadOrders() {
-    document.getElementById('adm-loading').classList.remove('is-hidden');
-    document.getElementById('adm-empty').classList.add('is-hidden');
-    document.getElementById('adm-tbody').innerHTML       = '';
+    if (ordersLoading) return;
+    ordersLoading = true;
+    const loading = document.getElementById('adm-loading');
+    const button = document.getElementById('adm-refresh');
+    loading.textContent = 'Carregando pedidos...';
+    if (!allOrders.length) loading.classList.remove('is-hidden');
+    button.disabled = true;
     try {
-        const res = await admFetch(`${ADM_CFG.apiBase}/admin/orders`);
-        if (res.status === 401 || res.status === 403) return; // sessão encerrada pelo Auth
+        const res = await admFetch(`${ADM_CFG.apiBase}/admin/orders`, { cache: 'no-store' });
+        if (res.status === 401 || res.status === 403) return;
         const d = await res.json();
-        if (!res.ok) throw new Error(d.error || 'Não foi possível carregar pedidos');
-        allOrders = d.orders || [];
-        renderTable(); updateStats();
-    } catch(e) { document.getElementById('adm-loading').textContent = '⚠ Erro: ' + e.message; }
+        if (!res.ok || !Array.isArray(d.orders)) throw new Error(d.error || 'Resposta de pedidos inválida');
+        allOrders = d.orders;
+        updateStats();
+        renderTable();
+    } catch(e) {
+        loading.textContent = '⚠ Erro ao carregar pedidos: ' + e.message;
+        loading.classList.remove('is-hidden');
+    } finally {
+        ordersLoading = false;
+        button.disabled = false;
+    }
 }
 document.getElementById('adm-refresh').addEventListener('click', loadOrders);
+
+// Reconsulta ao retornar ao painel, sem interferir na edição de um pedido.
+function refreshOrdersIfVisible() {
+    if (document.visibilityState !== 'visible' ||
+        document.getElementById('adm-dashboard').classList.contains('is-hidden') ||
+        !document.getElementById('panel-orders').classList.contains('active') ||
+        admEditorOpen()) return;
+    void loadOrders();
+}
+document.addEventListener('visibilitychange', refreshOrdersIfVisible);
+window.addEventListener('focus', refreshOrdersIfVisible);
+setInterval(refreshOrdersIfVisible, 30000);
 
 // ── Filtros ────────────────────────────────────────────────────────────────
 document.querySelectorAll('#panel-orders .adm-filter-btn[data-status]').forEach(btn => btn.addEventListener('click', () => {

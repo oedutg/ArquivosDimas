@@ -34,11 +34,15 @@ assert.equal((await req('/site/session','GET',undefined,a)).status,200);
 const payload={user:{email:'fake@example.com'},contact:{channel:'email',value:'visitor@example.com'},items:[{id:'123',sport:'football',label:'Example',link:{url:'https://bad.example'}}]};
 assert.equal((await req('/orders','POST',payload,a,'https://evil.example')).status,403);
 const create=await req('/orders','POST',payload,a);assert.equal(create.status,201,await create.clone().text());const {orderId:id}=await create.json();
+const listing=await req('/admin/orders','GET',undefined,admin);assert.equal(listing.status,200);assert.equal((await listing.json()).orders[0].id,id);
 const get=async c=>(await (await req('/orders/'+id,'GET',undefined,c)).json());
 assert.equal((await get(a)).user.email,'visitor@example.com');
 assert.equal((await get(a)).items[0].link,null);
 assert.equal((await req('/orders/'+id,'GET',undefined,b)).status,404);
 assert.equal((await (await req('/orders','GET',undefined,b)).json()).orders.length,0);
+const createSecond=await req('/orders','POST',payload,b);assert.equal(createSecond.status,201);
+const aList=await (await req('/admin/orders','GET',undefined,admin)).json();assert.equal(aList.orders.length,2);assert.equal(aList.orders.filter(o=>o.status==='pending').length,2);
+
 assert.equal((await req('/orders/'+id,'PUT',{status:'ready',paymentAccessGranted:true},a)).status,401);
 assert.equal((await req('/orders/'+id+'/admin','GET',undefined,admin)).status,200);
 assert.equal((await req('/orders/'+id+'/item/0/link','PUT',{url:'https://example.com/file'},admin)).status,200);
