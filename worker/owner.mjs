@@ -125,14 +125,14 @@ async function siteAuth(r,env,path,method){
  if(path===PREFIX+'/site/config'&&method==='GET'){
   const nonce=random();
   await db.batch([db.prepare('DELETE FROM owner_login_challenges WHERE expires_at<=?').bind(now()),db.prepare('INSERT INTO owner_login_challenges(nonce_hash,expires_at) VALUES(?,?)').bind(await digest('site:'+nonce),now()+600)]);
-  return json({clientId:env.GOOGLE_CLIENT_ID,nonce},200,{'Set-Cookie':cookie('site_nonce',nonce,600)});
+  return json({clientId:env.GOOGLE_CLIENT_ID,nonce});
  }
  if(path===PREFIX+'/site/login'&&method==='POST'){
   let input;try{input=await body(r);}catch{return error('Solicitação inválida.',400);}
   const nonce=input.nonce;
-  if(typeof nonce!=='string'||!/^[a-f0-9]{64}$/.test(nonce)||nonce!==getCookie(r,'site_nonce'))return error('Login expirado. Tente novamente.',401);
+  // O nonce retornado pelo Google é assinado e vinculado ao desafio único no D1.\n  // Não dependa de um cookie de desafio que o navegador pode descartar durante o login.\n  if(typeof nonce!=='string'||!/^[a-f0-9]{64}$/.test(nonce))return error('Desafio de login ausente. Recarregue a página.',401);
   const hash=await digest('site:'+nonce);
-  if(!await db.prepare('SELECT nonce_hash FROM owner_login_challenges WHERE nonce_hash=? AND expires_at>?').bind(hash,now()).first())return error('Login expirado. Tente novamente.',401);
+  if(!await db.prepare('SELECT nonce_hash FROM owner_login_challenges WHERE nonce_hash=? AND expires_at>?').bind(hash,now()).first())return error('Desafio de login expirado ou já usado. Tente novamente.',401);
   let claims;try{claims=await googleClaims(input.credential,env,nonce);}catch(e){return error('Não foi possível verificar a conta Google ('+e.message+').',401);}
   const consumed=await db.prepare('DELETE FROM owner_login_challenges WHERE nonce_hash=? AND expires_at>?').bind(hash,now()).run();
   if(!consumed.meta.changes)return error('Login já utilizado. Tente novamente.',401);
@@ -295,4 +295,5 @@ export default {async fetch(request,env){
     return error('Funcionalidade ainda não conectada ao backend próprio.',501);
   }catch(e){console.error('Owner API failure', e?.name||'Error');return error('Não foi possível concluir a operação.',500);}
 }};
+
 

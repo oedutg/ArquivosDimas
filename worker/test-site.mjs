@@ -13,7 +13,7 @@ const b64=x=>Buffer.from(x).toString('base64url');
 async function jwt(nonce,email,sub){const t=Math.floor(Date.now()/1000),s=b64(JSON.stringify({alg:'RS256',kid:'test'}))+'.'+b64(JSON.stringify({iss:'https://accounts.google.com',aud:'test-client',iat:t,exp:t+300,nonce,email,sub,email_verified:true,name:'Test'}));return s+'.'+b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key.privateKey,new TextEncoder().encode(s)))}
 const req=(path,method='GET',data,cookie='',source=origin)=>worker.fetch(new Request(origin+'/api/owner'+path,{method,headers:{Origin:source,Cookie:cookie,'Content-Type':'application/json'},...(data===undefined?{}:{body:JSON.stringify(data)})}),env);
 const cookie=(r,key)=>r.headers.getSetCookie().map(x=>x.split(';')[0]).find(s=>s.startsWith(key+'='));
-async function login(email,sub,admin=false){const p=admin?'':'/site',cfg=await req(p+'/config'),{nonce}=await cfg.json(),c=cookie(cfg,admin?'owner_nonce':'site_nonce'),r=await req(p+'/login','POST',{nonce,credential:await jwt(nonce,email,sub)},c);assert.equal(r.status,200,await r.clone().text());return cookie(r,admin?'owner_session':'site_session')}
+async function login(email,sub,admin=false){const p=admin?'':'/site',cfg=await req(p+'/config'),{nonce}=await cfg.json(),c=cookie(cfg,admin?'owner_nonce':'site_nonce'),credential=await jwt(nonce,email,sub),r=await req(p+'/login','POST',{nonce,credential},c);if(!admin)assert.equal(c,undefined,'site login must work without a challenge cookie');assert.equal(r.status,200,await r.clone().text());assert.equal((await req(p+'/login','POST',{nonce,credential},c)).status,401,'nonce cannot be replayed');return cookie(r,admin?'owner_session':'site_session')}
 const a=await login('visitor@example.com','user1'),b=await login('other@example.com','user2'),admin=await login('admin@example.com','admin',true);
 assert.equal((await req('/admin/orders','GET',undefined,a)).status,401);
 assert.equal((await req('/orders')).status,401);
@@ -39,3 +39,4 @@ assert.equal((await req('/site/logout','POST',{},a)).status,200);
 assert.equal((await req('/orders','GET',undefined,a)).status,401);
 assert.equal((await req('/orders/'+id,'DELETE',undefined,admin)).status,200);
 console.log('PASS: Google login, session isolation, CSRF, orders, admin permissions, link gating, logout, delete.');
+
