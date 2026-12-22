@@ -25,7 +25,7 @@ async function signIn(){
  try{
   const config=await api('config');
   if(!window.google?.accounts?.id)throw new Error('Não foi possível carregar o login Google.');
-  google.accounts.id.initialize({client_id:config.clientId,nonce:config.nonce,auto_select:false,callback:async r=>{try{const user=await api('login','POST',{credential:r.credential});dashboard(user.email);await load();status('');}catch(e){status(e.message,true);}}});
+  google.accounts.id.initialize({client_id:config.clientId,nonce:config.nonce,auto_select:false,callback:async r=>{try{const user=await api('login','POST',{credential:r.credential,nonce:config.nonce});dashboard(user.email);await load();status('');}catch(e){status(e.message,true);}}});
   google.accounts.id.renderButton($('google'),{theme:'outline',size:'large',text:'signin_with',locale:'pt-BR'});
  }catch(e){status(e.message,true);}
 }
