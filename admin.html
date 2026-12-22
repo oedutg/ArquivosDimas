@@ -1419,7 +1419,6 @@ function switchPanel(name) {
     window.scrollTo(0, 0);
     document.querySelector(`.adm-nav-item[data-panel="${name}"]`)?.classList.add('active');
 
-    if (name === 'orders' && !admEditorOpen()) void loadOrders();
     if (name === 'mp-settings') {
         loadMpSettings();
         checkHealth();
@@ -1506,18 +1505,6 @@ async function loadOrders() {
     }
 }
 document.getElementById('adm-refresh').addEventListener('click', loadOrders);
-
-// Reconsulta ao retornar ao painel, sem interferir na edição de um pedido.
-function refreshOrdersIfVisible() {
-    if (document.visibilityState !== 'visible' ||
-        document.getElementById('adm-dashboard').classList.contains('is-hidden') ||
-        !document.getElementById('panel-orders').classList.contains('active') ||
-        admEditorOpen()) return;
-    void loadOrders();
-}
-document.addEventListener('visibilitychange', refreshOrdersIfVisible);
-window.addEventListener('focus', refreshOrdersIfVisible);
-setInterval(refreshOrdersIfVisible, 30000);
 
 // ── Filtros ────────────────────────────────────────────────────────────────
 document.querySelectorAll('#panel-orders .adm-filter-btn[data-status]').forEach(btn => btn.addEventListener('click', () => {
