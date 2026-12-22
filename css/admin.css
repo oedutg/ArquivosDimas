@@ -1299,3 +1299,11 @@ body.page-admin .mp-settings-card .button-group {
         justify-content: flex-end;
     }
 }
+
+/* Webhook: keep long URLs inside the mobile payment cards. */
+body.page-admin .mp-settings-card,
+body.page-admin .mp-settings-card .detail-list { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.adm-webhook-row { display: flex; flex-direction: column; min-width: 0; max-width: 100%; gap: var(--sp-2); padding: var(--sp-3) 0; }
+.adm-webhook-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); color: var(--text-muted); font-size: var(--font-size-sm); }
+.adm-webhook-url { display: block; min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; white-space: normal; user-select: text; }
+.mp-status-dot.waiting { background: #f59e0b; }

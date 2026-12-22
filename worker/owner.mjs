@@ -320,8 +320,18 @@ async function testPaymentConnection(env,slot,origin){
  const x=await readPaymentCredentials(env,slot);
  if(slot==='mp'){
   if(!x.mp_access_token)return error('Salve o Access Token primeiro.',400);
-  const res=await fetch('https://api.mercadolibre.com/users/me',{headers:{Authorization:'Bearer '+x.mp_access_token},redirect:'error',signal:AbortSignal.timeout(10000)});
-  return res.ok?json({ok:true}):error('O Mercado Pago não aceitou a credencial ou está indisponível.',422);
+  let res;
+  try{
+   res=await fetch('https://api.mercadopago.com/v1/payment_methods',{headers:{Authorization:'Bearer '+x.mp_access_token,Accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(15000)});
+  }catch(e){return error(e?.name==='TimeoutError'||e?.name==='AbortError'?'Mercado Pago não respondeu em 15 segundos. Tente novamente.':'O Worker não conseguiu conectar à API do Mercado Pago. Tente novamente.',502);}
+  if(res.status===401||res.status===403)return error('Mercado Pago recusou o Access Token (HTTP '+res.status+'). Confira a credencial e o ambiente da aplicação.',422);
+  if(res.status===429)return error('Limite de consultas do Mercado Pago. Tente novamente mais tarde.',429);
+  if(!res.ok)return error('Mercado Pago retornou HTTP '+res.status+'. Tente novamente.',502);
+  let methods;
+  try{methods=await res.json();}catch{return error('Resposta inesperada da API do Mercado Pago.',502);}
+  if(!Array.isArray(methods))return error('Não foi possível identificar os meios de pagamento da conta.',502);
+  const pix=methods.some(m=>m?.id==='pix'&&m.status==='active');
+  return json({ok:true,pix,webhook_configured:!!x.mp_webhook_secret});
  }
  if(!x.client_id||!x.client_secret)return error('Salve as credenciais deste ambiente primeiro.',400);
  const host=slot==='sandbox'?'https://api-m.sandbox.paypal.com':'https://api-m.paypal.com';
@@ -773,7 +783,7 @@ export default {async fetch(request,env){
   try{
     if(path===PREFIX+'/health'&&method==='GET'){
       if(!await currentSession(request,env))return json({ok:true,timestamp:new Date().toISOString()});
-      const cfg=await paymentConfig(env);return json({mercadopago:cfg.mp?'credenciais cadastradas':'não configurado',paypal:cfg.paypal?'credenciais cadastradas ('+cfg.mode+')':'não configurado',timestamp:new Date().toISOString()});
+      const cfg=await paymentConfig(env);return json({mercadopago:cfg.mp?'pronto para configuração de pedidos':'configuração incompleta',paypal:cfg.paypal?'credenciais cadastradas ('+cfg.mode+')':'não configurado',timestamp:new Date().toISOString()});
     }
     const webhook=await webhookRoutes(request,env,path,method);if(webhook)return webhook;
     const checkout=await checkoutRoutes(request,env,path,method);if(checkout)return checkout;

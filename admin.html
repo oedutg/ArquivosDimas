@@ -629,9 +629,9 @@
                                             title="Para onde o PayPal devolve o usuário após o pagamento (apenas a origem, ex.: https://seusite.com)">
                                     </span>
                                 </div>
-                                <div class="detail-list-item">
-                                    <span class="detail-list-label">URL do webhook</span>
-                                    <span class="detail-list-value mono text-xs" id="pp-webhook-url">—</span>
+                                <div class="adm-webhook-row">
+                                    <div class="adm-webhook-head"><span>URL do webhook</span><button type="button" class="action-btn btn-ghost btn-xs" onclick="copyPaymentWebhook('pp-webhook-url','pp-msg')">Copiar</button></div>
+                                    <span class="mono text-xs adm-webhook-url" id="pp-webhook-url">—</span>
                                 </div>
                                 <div class="detail-list-item adm-msg-row">
                                     <span class="detail-list-label">
@@ -690,14 +690,18 @@
                                 </div>
                                 <div class="detail-list-item">
                                     <span class="detail-list-label">Segredo do webhook</span>
-                                    <span class="detail-list-value"><input class="field field--end-aligned" id="mp-webhook-secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="Opcional"></span>
+                                    <span class="detail-list-value"><input class="field field--end-aligned" id="mp-webhook-secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="Assinatura secreta"></span>
                                 </div>
                                 <div class="detail-list-item adm-msg-row"><span class="detail-list-label"><span class="adm-amount-msg" id="mp-credential-msg" role="status" aria-live="polite"></span></span></div>
                                 <div class="button-group">
                                     <button class="action-btn btn-ghost" onclick="removeMpCredentials()">Remover</button>
                                     <button class="action-btn btn-ghost" onclick="testMpCredentials()">Testar conexão</button>
                                 </div>
-                                <div class="detail-list-item"><span class="detail-list-label text-xs text-secondary">Webhook de pagamento: <span id="mp-webhook-url" class="mono"></span></span></div>
+                                <div class="adm-webhook-row">
+                                    <div class="adm-webhook-head"><span>URL do webhook</span><button type="button" class="action-btn btn-ghost btn-xs" onclick="copyPaymentWebhook('mp-webhook-url','mp-credential-msg')">Copiar</button></div>
+                                    <span id="mp-webhook-url" class="mono text-xs adm-webhook-url">—</span>
+                                    <span id="mp-webhook-note" class="text-xs text-secondary"></span>
+                                </div>
                             </div>
                         </div>
 
@@ -2480,11 +2484,12 @@ async function loadMpSettings() {
         // Access token não retorna (segredo); deixa placeholder indicativo
         document.getElementById('mp-access-token').placeholder = data.mp_configured ? '••••••• (configurado)' : 'APP_USR-...';
         document.getElementById('mp-webhook-url').textContent = data.webhook_url || '—';
-        document.getElementById('mp-webhook-secret').placeholder = data.mp_webhook_configured ? '••••••• (configurado)' : 'Opcional';
+        document.getElementById('mp-webhook-secret').placeholder = data.mp_webhook_configured ? '••••••• (configurado)' : 'Assinatura secreta';
 
         const dot = document.getElementById('mp-status-dot');
-        dot.className = 'mp-status-dot ' + (data.mp_configured ? 'ok' : 'err');
-        dot.title     = data.mp_configured ? 'Configurado' : 'Não configurado';
+        dot.className = 'mp-status-dot ' + (data.payments_enabled ? 'ok' : data.mp_configured ? 'waiting' : 'err');
+        dot.title = data.payments_enabled ? 'Credenciais e webhook cadastrados' : data.mp_configured ? 'Webhook pendente' : 'Credenciais pendentes';
+        document.getElementById('mp-webhook-note').textContent = data.mp_webhook_configured ? 'Assinatura secreta cadastrada.' : 'Cadastre a URL no Mercado Pago e salve a assinatura secreta para confirmar os pagamentos.';
 
         recalcSettingsTotal('mp');
     } catch(e) {
@@ -2533,12 +2538,20 @@ async function saveMpSettings() {
     }
 }
 
+async function copyPaymentWebhook(id, msg) {
+    const url = document.getElementById(id)?.textContent?.trim();
+    if (!url || !url.startsWith('https://')) return;
+    try { await navigator.clipboard.writeText(url); ppSetMsg(msg, 'URL copiada.', 'ok'); }
+    catch { ppSetMsg(msg, 'Não foi possível copiar. Selecione a URL manualmente.', 'err'); }
+}
 async function testMpCredentials() {
     ppSetMsg('mp-credential-msg', 'Testando...');
     try {
         const res = await admFetch(`${ADM_CFG.paymentsBase}/admin/payment-settings/test`, {method:'POST'});
         const data = await res.json();
-        ppSetMsg('mp-credential-msg', res.ok && data.ok ? 'Access Token aceito.' : (data.error || 'Falha no teste.'), res.ok && data.ok ? 'ok' : 'err');
+        if (!res.ok || !data.ok) return ppSetMsg('mp-credential-msg', data.error || 'Falha no teste.', 'err');
+        const summary = ['Access Token aceito.', data.pix ? 'Pix disponível.' : 'Pix não aparece como ativo nesta conta.', data.webhook_configured ? 'Segredo do webhook cadastrado.' : 'Falta cadastrar o segredo do webhook.'];
+        ppSetMsg('mp-credential-msg', summary.join(' '), data.pix && data.webhook_configured ? 'ok' : '');
     } catch { ppSetMsg('mp-credential-msg', 'Falha de conexão.', 'err'); }
 }
 async function removeMpCredentials() {

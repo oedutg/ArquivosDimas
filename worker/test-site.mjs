@@ -11,7 +11,7 @@ sql.exec(readFileSync(new URL('./migrations/0006_payment_indexes.sql',import.met
 const DB={prepare(q){let args=[];return {bind(...v){args=v;return this},async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}},async run(){return {meta:{changes:Number(sql.prepare(q).run(...args).changes)}}}}},async batch(stmts){sql.exec('BEGIN');try{const results=[];for(const s of stmts)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
 const origin='https://test.workers.dev',env={DB,GOOGLE_CLIENT_ID:'test-client',ADMIN_EMAILS:'admin@example.com',PAYMENT_CREDENTIALS_KEY:'1'.repeat(64)};
 const key=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
-let mpCreated=0,ppCreated=0,ppCaptured=0,mpOrderId,ppOrderId,mpApproved=false,ppApproved=false,ppMode='sandbox',fakePpId='PP123',mpBadAmount=false;
+let mpCreated=0,ppCreated=0,ppCaptured=0,mpOrderId,ppOrderId,mpApproved=false,ppApproved=false,ppMode='sandbox',fakePpId='PP123',mpBadAmount=false,mpTestMode='ok';
 const jwk=await crypto.subtle.exportKey('jwk',key.publicKey);jwk.kid='test';jwk.alg='RS256';globalThis.fetch=async(url,opts)=>{
  if(url==='https://api.mercadopago.com/v1/payments'&&opts.method==='POST'){
    mpCreated++;const b=JSON.parse(opts.body);mpOrderId=b.external_reference;
@@ -28,7 +28,7 @@ const jwk=await crypto.subtle.exportKey('jwk',key.publicKey);jwk.kid='test';jwk.
  if(url.endsWith('/v2/checkout/orders/'+fakePpId))return Response.json({id:fakePpId,status:ppApproved?'COMPLETED':'APPROVED',purchase_units:[{custom_id:ppOrderId,amount:{currency_code:'USD',value:'5.00'},payments:{captures:ppApproved?[{id:'CAP123',status:'COMPLETED',amount:{currency_code:'USD',value:'5.00'}}]:[]}}]});
  if(url.endsWith('/v1/notifications/verify-webhook-signature'))return Response.json({verification_status:'SUCCESS'});
  if(url==='https://api-m.paypal.com/v1/oauth2/token')return Response.json({access_token:'fake-live'});
- if(url==='https://api.mercadolibre.com/users/me'){assert.equal(opts.headers.Authorization,'Bearer fake-mp-token');return Response.json({id:123});}
+ if(url==='https://api.mercadopago.com/v1/payment_methods'){assert.equal(opts.headers.Authorization,'Bearer fake-mp-token');if(mpTestMode==='network')throw new Error('secret-diagnostic-must-not-leak');if(mpTestMode==='refused')return new Response('',{status:401});if(mpTestMode==='no_pix')return Response.json([{id:'credit_card',status:'active'}]);return Response.json([{id:'pix',status:'active'}]);}
  if(url==='https://api-m.sandbox.paypal.com/v1/oauth2/token'){assert.equal(opts.headers.Authorization,'Basic '+btoa('fake-client:fake-secret'));return Response.json({access_token:'fake-oauth'});}
  if(url==='https://api-m.sandbox.paypal.com/v1/notifications/webhooks/fake-webhook'){assert.equal(opts.headers.Authorization,'Bearer fake-oauth');return Response.json({event_types:[{name:'*'}]});}
  return Response.json({keys:[jwk]});
@@ -51,7 +51,11 @@ env.PAYMENT_CREDENTIALS_KEY=encryptionKey;
 assert.equal((await req('/admin/payment-settings','PUT',{mp_access_token:'fake-mp-token',mp_public_key:'fake-public',mp_webhook_secret:'fake-wh-secret'},admin)).status,200);
 const savedMp=await (await req('/admin/payment-settings','GET',undefined,admin)).json();
 assert.equal(savedMp.mp_configured,true);assert.equal(savedMp.mp_webhook_configured,true);assert.ok(!JSON.stringify(savedMp).includes('fake-mp-token'));assert.ok(!JSON.stringify(savedMp).includes('fake-wh-secret'));
-assert.equal((await req('/admin/payment-settings/test','POST',{},admin)).status,200);
+const testedMp=await (await req('/admin/payment-settings/test','POST',{},admin)).json();assert.equal(testedMp.ok,true);assert.equal(testedMp.pix,true);assert.equal(testedMp.webhook_configured,true);
+mpTestMode='no_pix';assert.equal((await (await req('/admin/payment-settings/test','POST',{},admin)).json()).pix,false);
+mpTestMode='refused';assert.equal((await req('/admin/payment-settings/test','POST',{},admin)).status,422);
+mpTestMode='network';const failedMp=await req('/admin/payment-settings/test','POST',{},admin);assert.equal(failedMp.status,502);assert.ok(!(await failedMp.text()).includes('secret-diagnostic'));
+mpTestMode='ok';
 assert.equal((await req('/admin/payment-settings','PUT',{mp_access_token:'bad'},a)).status,401);
 assert.equal((await req('/admin/paypal-settings','PUT',{sandbox:{client_id:'fake-client',client_secret:'fake-secret',webhook_id:'fake-webhook'}},admin)).status,200);
 const pp=await (await req('/admin/paypal-settings','GET',undefined,admin)).json();
