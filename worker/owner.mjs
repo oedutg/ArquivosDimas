@@ -12,26 +12,42 @@ const decode = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'
 const parse = s => JSON.parse(new TextDecoder().decode(decode(s)));
 const allow = env => String(env.ADMIN_EMAILS || '').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
 let keys = null, keyExpiry = 0;
+const rsaAlgorithm = {name:'RSASSA-PKCS1-v1_5',hash:{name:'SHA-256'}};
+async function googleKeys(kid) {
+  if(keys && keyExpiry>now() && (!kid || keys.some(k=>k.kid===kid)))return keys;
+  let res;
+  try { res=await fetch('https://www.googleapis.com/oauth2/v3/certs',{headers:{Accept:'application/json'}}); }
+  catch { throw new Error('rede_google'); }
+  if(!res.ok)throw new Error('resposta_google');
+  let data;
+  try{data=await res.json();}catch{throw new Error('resposta_google');}
+  const valid=Array.isArray(data?.keys)?data.keys.filter(k=>k && k.kty==='RSA' && typeof k.kid==='string' && typeof k.n==='string' && typeof k.e==='string' && (!k.alg||k.alg==='RS256') && (!k.use||k.use==='sig')):[];
+  if(!valid.length)throw new Error('chaves');
+  keys=valid;keyExpiry=now()+Math.min(3600,Number(res.headers.get('cache-control')?.match(/max-age=(\d+)/)?.[1]||300));
+  return keys;
+}
+async function importGoogleKey(jwk){
+  try{return await crypto.subtle.importKey('jwk',{kty:'RSA',n:jwk.n,e:jwk.e,alg:'RS256',ext:true},rsaAlgorithm,false,['verify']);}
+  catch{throw new Error('importacao');}
+}
 async function googleClaims(token, env, nonce) {
-  if(typeof token!=='string' || token.length>12000) throw new Error('formato');
+  if(typeof token!=='string'||token.length>12000||!nonce)throw new Error('formato');
   const parts=token.split('.');
-  if(parts.length!==3 || !nonce) throw new Error('formato');
-  const h=parse(parts[0]), p=parse(parts[1]);
-  if(h.alg!=='RS256'||typeof h.kid!=='string'||!['https://accounts.google.com','accounts.google.com'].includes(p.iss))throw new Error('emissor');
+  if(parts.length!==3||parts.some(s=>!s||! /^[A-Za-z0-9_-]+$/.test(s)))throw new Error('formato');
+  let h,p,signature;
+  try{h=parse(parts[0]);p=parse(parts[1]);signature=decode(parts[2]);}catch{throw new Error('formato');}
+  if(!h||!p||h.alg!=='RS256'||typeof h.kid!=='string'||!['https://accounts.google.com','accounts.google.com'].includes(p.iss))throw new Error('emissor');
   if(p.aud!==env.GOOGLE_CLIENT_ID)throw new Error('cliente');
   if(!Number.isFinite(p.exp)||p.exp<=now()||!Number.isFinite(p.iat)||p.iat>now()+60)throw new Error('validade');
   if(p.nonce!==nonce)throw new Error('desafio');
-  if(p.email_verified!==true||typeof p.email!=='string'||typeof p.sub!=='string')throw new Error('email');
-  if(!keys || keyExpiry<now() || !keys.some(k=>k.kid===h.kid)){
-    const res=await fetch('https://www.googleapis.com/oauth2/v3/certs',{redirect:'error'});
-    if(!res.ok) throw new Error('chaves');
-    keys=(await res.json()).keys;
-    keyExpiry=now()+Math.min(3600, Number(res.headers.get('cache-control')?.match(/max-age=(\d+)/)?.[1] || 300));
-  }
-  const jwk=keys.find(k=>k.kid===h.kid && k.kty==='RSA' && (!k.alg || k.alg==='RS256'));
-  if(!jwk) throw new Error('chaves');
-  const key=await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
-  if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(parts[2]),new TextEncoder().encode(parts[0]+'.'+parts[1]))) throw new Error('assinatura');
+  if(p.email_verified!==true||typeof p.email!=='string'||typeof p.sub!=='string'||!p.sub)throw new Error('email');
+  const jwk=(await googleKeys(h.kid)).find(k=>k.kid===h.kid);
+  if(!jwk)throw new Error('chaves');
+  const key=await importGoogleKey(jwk);
+  let verified;
+  try{verified=await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,signature,new TextEncoder().encode(parts[0]+'.'+parts[1]));}
+  catch{throw new Error('verificacao');}
+  if(!verified)throw new Error('assinatura');
   return p;
 }
 async function body(r){
@@ -116,6 +132,15 @@ export default {async fetch(request,env){
   try{
     const publicContent=await contentRoutes(request,env,path,method,false);
     if(publicContent)return publicContent;
+    if(path===PREFIX+'/auth-health' && method==='GET'){
+      try {
+        const jwks=await googleKeys();
+        await Promise.all(jwks.map(importGoogleKey));
+        return json({ok:true,googleKeys:'verified',verification:'RS256'});
+      } catch(e) {
+        return json({ok:false,stage:e.message},503);
+      }
+    }
     if(path===PREFIX+'/config' && method==='GET'){
       const nonce=random();
       await env.DB.batch([env.DB.prepare('DELETE FROM owner_login_challenges WHERE expires_at<=?').bind(now()),env.DB.prepare('INSERT INTO owner_login_challenges(nonce_hash,expires_at) VALUES(?,?)').bind(await digest(nonce),now()+600)]);
@@ -130,8 +155,8 @@ export default {async fetch(request,env){
       if(!challenge)return error('Sessão de login expirada. Recarregue a página.',401);
       let claims;
       try{claims=await googleClaims(input.credential,env,nonce);}catch(e){
-        const reasons={formato:'Formato da credencial inválido.',emissor:'Emissor Google inválido.',cliente:'O Client ID não corresponde ao site.',validade:'Token expirado ou horário inválido.',desafio:'O Google não retornou o desafio esperado.',email:'E-mail Google não verificado.',chaves:'Não foi possível validar as chaves públicas do Google.',assinatura:'Assinatura Google inválida.'};
-        return error(reasons[e.message]||'Não foi possível verificar o token Google.',401);
+        const reasons={formato:'Formato da credencial inválido.',emissor:'Emissor Google inválido.',cliente:'O Client ID não corresponde ao site.',validade:'Token expirado ou horário inválido.',desafio:'O Google não retornou o desafio esperado.',email:'E-mail Google não verificado.',rede_google:'O servidor não conseguiu se conectar ao Google (G01).',resposta_google:'Resposta de chaves do Google indisponível (G02).',chaves:'Chave pública do Google indisponível (G03).',importacao:'Falha ao importar a chave pública do Google (G04).',verificacao:'Falha na verificação criptográfica (G05).',assinatura:'Assinatura Google inválida.'};
+        return error(reasons[e.message]||'Não foi possível verificar o token Google (G00).', ['rede_google','resposta_google','chaves','importacao','verificacao'].includes(e.message)?503:401);
       }
       const consumed=await env.DB.prepare('DELETE FROM owner_login_challenges WHERE nonce_hash=? AND expires_at>?').bind(hash,now()).run();
       if(!consumed.meta.changes)return error('Desafio de login já usado. Recarregue a página.',401);
