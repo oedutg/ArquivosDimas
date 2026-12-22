@@ -1,0 +1,9 @@
+.git/
+.github/
+node_modules/
+.wrangler/
+worker/
+wrangler.jsonc
+ADMIN-INDEPENDENTE.md
+.env*
+.dev.vars*
