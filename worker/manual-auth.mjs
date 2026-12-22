@@ -25,9 +25,9 @@ async function captcha(r,env,token,action){
  const q=new URLSearchParams({secret:env.TURNSTILE_SECRET.trim(),response:token,idempotency_key:crypto.randomUUID()});
  let v;
  try{
-  const res=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:q,redirect:'error',signal:AbortSignal.timeout(10000)});
-  if(!res.ok)return 'network';v=await res.json();
- }catch{return 'network';}
+  const res=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:q,redirect:'manual',signal:AbortSignal.timeout(10000)});
+  if(!res.ok){console.warn('turnstile HTTP status:',res.status);return 'network';}v=await res.json();
+ }catch(e){console.warn('turnstile fetch failed:',e?.name==='AbortError'||e?.name==='TimeoutError'?'timeout':e?.name==='TypeError'?'type-error':'other');return 'network';}
  if(v.success!==true){
   const codes=Array.isArray(v['error-codes'])?v['error-codes']:[];
   if(codes.some(c=>c==='invalid-input-secret'||c==='missing-input-secret'))return 'config';
@@ -67,7 +67,7 @@ export async function manualRoutes(r,env,path,method,readBody,createSession){
   row={id,email,name};
  }else{
   const actual=await passwordHash(env,password,row?.salt||'0'.repeat(64));
-  if(!row||row.hash_version!==1||!equal(actual,row.password_hash))return fail('E-mail ou senha inválidos.',401);
+  if(!row||row.hash_version!==1||!equal(actual,row.password_hash))return fail('E-mail ou senha inválidos. Se ainda não possui conta, selecione Criar uma conta.',401);
  }
  const session=await createSession({sub:'manual:'+row.id,user:{email:row.email,name:row.name,picture:'',provider:'manual',isAdmin:false,emailVerified:false}});
  return Response.json(session.data,{headers:{'Cache-Control':'no-store','Set-Cookie':session.cookie}});
