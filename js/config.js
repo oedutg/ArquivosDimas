@@ -18,9 +18,9 @@ const CONFIG = {
     // A edição do matchdata fica em um site próprio; o botão da página do jogo leva para lá com as mesmas queries.
     MATCHDATA_EDIT_URL: 'https://admin-archive.limaalef.com/matchdata/',
 
-    HOME_BROWSE_API_BASE: 'https://api-archive.limaalef.com/browse',
+    HOME_BROWSE_API_BASE: location.origin + '/api/owner/browse',
     DIRECTORY_API_BASE: 'https://api-archive.limaalef.com/directory',   // /teams, /competitions, /commentary (KV)
-    BANNERS_API_BASE:  'https://api-archive.limaalef.com/banners',
+    BANNERS_API_BASE:  location.origin + '/api/owner/banners',
     REQUEST_API_BASE:  'https://api-archive.limaalef.com',
     PAYMENTS_API_BASE: 'https://api-archive.limaalef.com',
     GOOGLE_CLIENT_ID:  '879308026481-pl1bc6q5vrdng493omm4i40nddavgt6a.apps.googleusercontent.com',
