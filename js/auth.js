@@ -4,6 +4,15 @@ const Auth = (() => {
  const storageKey='sa_site_profile_v1';
  let user=null,expiresAt=0,checking=false,initialized=false;
  const preparing=new WeakSet();
+ let providersPromise;
+ async function renderProviders(button){
+  try{
+   const cfg=await (providersPromise ||= request('/site/providers').catch(()=>{providersPromise=null;return {};}));if(!button.isConnected||button.parentElement.querySelector('.site-extra-providers'))return;
+   const wrap=document.createElement('div');wrap.className='site-extra-providers';wrap.style.cssText='display:grid;gap:8px;max-width:320px;width:100%;margin:8px auto 0';
+   for(const [key,label] of [['microsoft','Microsoft'],['apple','Apple']]){if(!cfg[key])continue;const b=document.createElement('button');b.type='button';b.className='om-oauth-btn om-google';b.style.cssText='display:flex;justify-content:center;align-items:center;gap:10px;width:100%;min-height:44px;box-sizing:border-box;margin:0';b.textContent=(document.documentElement.lang.startsWith('en')?'Continue with ':'Continuar com ')+label;if(key==='microsoft'){const mark=document.createElement('span');mark.setAttribute('aria-hidden','true');mark.style.cssText='width:18px;height:18px;display:grid;grid-template-columns:repeat(2,1fr);gap:2px;flex-shrink:0';for(const color of ['#f25022','#7fba00','#00a4ef','#ffb900']){const square=document.createElement('span');square.style.backgroundColor=color;mark.append(square);}b.prepend(mark);}b.onclick=()=>{const q=new URLSearchParams({return:location.pathname+location.search+location.hash});location.assign(base+'/site/oauth/'+key+'/start?'+q);};wrap.append(b);}
+   if(wrap.childElementCount)button.after(wrap);
+  }catch{}
+ }
  try{localStorage.removeItem('rq_token');localStorage.removeItem('rq_user');localStorage.removeItem('adm_token');localStorage.removeItem('adm_user');}catch{}
  const notify=message=>typeof Utils!=='undefined'&&Utils.showNotification?Utils.showNotification(message,'error'):console.warn(message);
  const changed=()=>document.dispatchEvent(new Event('authchange'));
@@ -32,13 +41,14 @@ const Auth = (() => {
   get user(){return user;},
   get isLoggedIn(){return !!user&&expiresAt>Date.now()/1000;},
   restore(){
-   if(!initialized){initialized=true;try{const d=JSON.parse(localStorage.getItem(storageKey)||'null');if(d?.user&&d.expiresAt>Date.now()/1000){user=d.user;expiresAt=d.expiresAt;void verify();}else clear();}catch{clear();}}
+   if(!initialized){initialized=true;const u=new URL(location.href);if(u.searchParams.has('oauth_error')){u.searchParams.delete('oauth_error');history.replaceState(null,'',u);setTimeout(()=>notify('Não foi possível entrar. Tente novamente.'),300);}try{const d=JSON.parse(localStorage.getItem(storageKey)||'null');if(d?.user&&d.expiresAt>Date.now()/1000){user=d.user;expiresAt=d.expiresAt;void verify();}else clear();}catch{clear();}}
    return site.isLoggedIn;
   },
   async login({onSuccess,onError}={}){
    const fail=onError||notify;
    const button=['om-login-google','rq-login-google','rd-login-google'].map(id=>document.getElementById(id)).find(el=>el&&el.getClientRects().length);
    if(!button){fail('Botão de login indisponível. Atualize a página.');return;}
+   void renderProviders(button);
    if(preparing.has(button))return;preparing.add(button);
    button.disabled=true;
    try{

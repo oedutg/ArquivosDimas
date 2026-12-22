@@ -27,7 +27,7 @@ const RequestModule = (() => {
     let cart   = JSON.parse(localStorage.getItem('sa_cart') || '[]');
     let user   = null;
     if (Auth.site.restore()) {
-        user = { ...Auth.site.user, provider: 'google' };
+        user = { ...Auth.site.user, provider: Auth.site.user?.provider || 'google' };
     }
     let _panel = null;
 
@@ -559,7 +559,7 @@ const RequestModule = (() => {
     async function _loginGoogle() {
         await Auth.site.login({
             onSuccess: profile => {
-                user = { ...profile, provider: 'google' };
+                user = { ...profile, provider: Auth.site.user?.provider || 'google' };
                 _renderContactStep();
             },
             onError: message => Utils.showNotification(message || 'Erro ao autenticar com Google', 'error'),

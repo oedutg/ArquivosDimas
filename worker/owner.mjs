@@ -1,3 +1,4 @@
+import { oauthRoutes, providerConfig } from './oauth.mjs';
 import { catalogPublic, catalogAdmin, catalogOrderItems } from './catalog.mjs';
 // Independent administration API; no requests to the original archive.
 const PREFIX = '/api/owner';
@@ -123,6 +124,13 @@ async function siteSession(r,env){
 }
 async function siteAuth(r,env,path,method){
  const db=env.DB;
+ if(path===PREFIX+'/site/providers'&&method==='GET')return json(providerConfig(env));
+ const oauth=await oauthRoutes(r,env,path,method,async ({sub,user})=>{
+  const token=random(),expiresAt=now()+TTL;
+  await db.batch([db.prepare('DELETE FROM owner_site_sessions WHERE expires_at<=?').bind(now()),db.prepare('INSERT INTO owner_site_sessions(token_hash,google_sub,profile,expires_at) VALUES(?,?,?,?)').bind(await digest(token),sub,JSON.stringify(user),expiresAt)]);
+  return {data:{user,expiresAt},cookie:cookie('site_session',token,TTL)};
+ });
+ if(oauth)return oauth;
  if(path===PREFIX+'/site/config'&&method==='GET'){
   const nonce=random();
   await db.batch([db.prepare('DELETE FROM owner_login_challenges WHERE expires_at<=?').bind(now()),db.prepare('INSERT INTO owner_login_challenges(nonce_hash,expires_at) VALUES(?,?)').bind(await digest('site:'+nonce),now()+600)]);
@@ -367,7 +375,7 @@ async function paymentConfig(env){
  return {mp:!!(mp.mp_access_token&&mp.mp_webhook_secret&&globals.mp.mp_public_key),paypal:!!(paypal.client_id&&paypal.client_secret&&paypal.webhook_id),mode,globals};
 }
 async function orderPricing(db,o,globals){
- const row=await db.prepare('SELECT data FROM owner_user_pricing WHERE email=?').bind(o.user.email.toLowerCase()).first();
+ const row=o.user.provider==='microsoft'?null:await db.prepare('SELECT data FROM owner_user_pricing WHERE email=?').bind(o.user.email.toLowerCase()).first();
  const user=row?JSON.parse(row.data):{},n=o.items.length;
  const make=(k,custom,discount,currency)=>{
   const g=globals[k],u=user[k]||{},base=u.base_amount>0?u.base_amount:g.base_amount;
@@ -383,7 +391,7 @@ async function pricedOrder(env,o,config){
  o.valueEffective={method:'mercadopago',...p.mp};o.platformFeePercent=p.mp.fee;
  o.externalDueEffective=p.paypal;o.externalFeePercent=p.paypal.fee;
  const eligible=o.status==='ready'&&!releasedOrder(o);
- const allowedPaypal=config.paypal&&(config.mode==='live'||allow(env).includes(o.user.email.toLowerCase()));
+ const allowedPaypal=config.paypal&&(config.mode==='live'||(o.user.provider==='google'&&allow(env).includes(o.user.email.toLowerCase())));
  o.paypalEnabled=allowedPaypal;
  o.paypalMode=config.mode;
  o.paymentAvailable=o.paymentExternal?allowedPaypal:config.mp;
@@ -583,7 +591,7 @@ async function checkoutRoutes(r,env,path,method){
   if(o.status!=='ready'||releasedOrder(o)||!!o.paymentExternal!==isPp)return error('Pedido não disponível para este pagamento.',409);
   const config=await paymentConfig(env),prices=await orderPricing(env.DB,o,config.globals);
   const quote=isMp?prices.mp:prices.paypal;
-  if(isMp?!config.mp:!config.paypal||(config.mode==='sandbox'&&!allow(env).includes(s.user.email.toLowerCase())))return error('Pagamento não configurado para este pedido.',503);
+  if(isMp?!config.mp:!config.paypal||(config.mode==='sandbox'&&!(s.user.provider==='google'&&allow(env).includes(s.user.email.toLowerCase()))))return error('Pagamento não configurado para este pedido.',503);
   if(!Number.isFinite(quote.amount)||quote.amount<=0||quote.amount>1000000||(isPp&&!supportedCurrencies.includes(quote.currency)))return error('Valor ou moeda inválido.',400);
   const existingAttempt=o.payment?.status==='creating';
   const p=await reservePayment(env,r,o,row,provider,config,quote);
@@ -852,7 +860,7 @@ export default {async fetch(request,env){
   const u=new URL(request.url), path=u.pathname, method=request.method;
   if(!path.startsWith(PREFIX+'/'))return env.ASSETS?env.ASSETS.fetch(request):new Response('Not found',{status:404});
   if(!['GET','POST','PUT','PATCH','DELETE'].includes(method))return error('Método não permitido.',405);
-  if(method!=='GET' && !/^\/api\/owner\/webhooks\/(mercadopago|paypal\/(sandbox|live))$/.test(path) && request.headers.get('Origin')!==u.origin)return error('Origem não autorizada.',403);
+  if(method!=='GET' && path!==PREFIX+'/site/oauth/apple/callback' && !/^\/api\/owner\/webhooks\/(mercadopago|paypal\/(sandbox|live))$/.test(path) && request.headers.get('Origin')!==u.origin)return error('Origem não autorizada.',403);
   if(!env.DB || !env.GOOGLE_CLIENT_ID || !allow(env).length)return error('Administração ainda não configurada.',503);
   try{
     if(path===PREFIX+'/health'&&method==='GET'){
