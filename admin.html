@@ -697,7 +697,7 @@
                                     <button class="action-btn btn-ghost" onclick="removeMpCredentials()">Remover</button>
                                     <button class="action-btn btn-ghost" onclick="testMpCredentials()">Testar conexão</button>
                                 </div>
-                                <div class="detail-list-item"><span class="detail-list-label text-xs text-secondary">Cadastro de credenciais. Cobranças ainda desativadas.</span></div>
+                                <div class="detail-list-item"><span class="detail-list-label text-xs text-secondary">Webhook de pagamento: <span id="mp-webhook-url" class="mono"></span></span></div>
                             </div>
                         </div>
 
@@ -2371,7 +2371,8 @@ function renderPaypalSettings(d) {
     const site = document.getElementById('pp-site-url');
     site.value       = d.site_url || '';
     site.placeholder = location.origin;
-    document.getElementById('pp-webhook-url').textContent = d.webhook_url || 'Ainda não integrado';
+    document.getElementById('pp-webhook-url').textContent = d.webhook_url || '—';
+    document.getElementById('pp-webhook-url').title = 'Sandbox: '+location.origin+'/api/owner/webhooks/paypal/sandbox · Live: '+location.origin+'/api/owner/webhooks/paypal/live';
     document.getElementById('pp-updated').textContent =
         d.updated_at ? `${new Date(d.updated_at).toLocaleString('pt-BR')} · ${d.updated_by || ''}` : '—';
 }
@@ -2435,15 +2436,16 @@ async function testPaypal(mode) {
         const { res, data } = await ppRequest('POST', '/admin/paypal-settings/test', { mode });
         if (!res.ok) return ppSetMsg(msg, data.error || `Erro (HTTP ${res.status})`, 'err');
         if (!data.ok) return ppSetMsg(msg, '⚠ ' + data.error, 'err');
-        const parts = ['✓ Credenciais aceitas pelo PayPal', 'Cobranças desativadas'];
+        const parts = ['✓ Credenciais aceitas pelo PayPal'];
         if (data.webhook === 'ok') {
+            if (data.url_matches === false) parts.push('⚠ URL do webhook diferente da URL deste ambiente');
             parts.push(data.missing_events?.length ? `⚠ webhook sem os eventos: ${data.missing_events.join(', ')}` : '✓ webhook encontrado');
         } else if (data.webhook === 'not_found') {
             parts.push(`⚠ Webhook ID não existe no ambiente ${mode} (foi criado no app/ambiente certo?)`);
         } else {
             parts.push('⚠ sem Webhook ID');
         }
-        ppSetMsg(msg, parts.join(' · '), data.webhook === 'ok' && !data.missing_events?.length ? 'ok' : 'err');
+        ppSetMsg(msg, parts.join(' · '), data.webhook === 'ok' && data.url_matches !== false && !data.missing_events?.length ? 'ok' : 'err');
     } catch (e) { ppSetMsg(msg, 'Falha de conexão: ' + e.message, 'err'); }
 }
 
@@ -2452,7 +2454,7 @@ async function setPaypalMode(mode) {
     if (!admPp[mode].configured) return ppSetMsg('pp-msg', `Configure e salve as credenciais ${mode} antes de ativar.`, 'err');
     const body = { mode };
     if (mode === 'live') {
-        if (!confirm('Selecionar credenciais Live?\n\nAs cobranças permanecerão desativadas.')) return;
+        if (!confirm('Ativar Live?\n\nOs pedidos prontos poderão gerar cobranças reais com as credenciais de produção.')) return;
         if ((prompt('Digite LIVE para confirmar:') || '').trim().toUpperCase() !== 'LIVE') return ppSetMsg('pp-msg', 'Ativação cancelada.', 'err');
         body.confirm_live = true;
     } else if (!confirm('Selecionar credenciais Sandbox?')) return;
@@ -2460,7 +2462,7 @@ async function setPaypalMode(mode) {
         const { res, data } = await ppRequest('PUT', '/admin/paypal-settings', body);
         if (!res.ok) return ppSetMsg('pp-msg', data.error || `Erro (HTTP ${res.status})`, 'err');
         renderPaypalSettings(data);
-        ppSetMsg('pp-msg', `Ambiente selecionado: ${mode}. Cobranças desativadas.`, 'ok');
+        ppSetMsg('pp-msg', `Ambiente selecionado: ${mode}.`, 'ok');
     } catch (e) { ppSetMsg('pp-msg', 'Falha de conexão: ' + e.message, 'err'); }
 }
 
@@ -2477,6 +2479,7 @@ async function loadMpSettings() {
         document.getElementById('mp-public-key').value   = data.mp_public_key || '';
         // Access token não retorna (segredo); deixa placeholder indicativo
         document.getElementById('mp-access-token').placeholder = data.mp_configured ? '••••••• (configurado)' : 'APP_USR-...';
+        document.getElementById('mp-webhook-url').textContent = data.webhook_url || '—';
         document.getElementById('mp-webhook-secret').placeholder = data.mp_webhook_configured ? '••••••• (configurado)' : 'Opcional';
 
         const dot = document.getElementById('mp-status-dot');
@@ -2535,7 +2538,7 @@ async function testMpCredentials() {
     try {
         const res = await admFetch(`${ADM_CFG.paymentsBase}/admin/payment-settings/test`, {method:'POST'});
         const data = await res.json();
-        ppSetMsg('mp-credential-msg', res.ok && data.ok ? 'Access Token aceito. Cobranças desativadas.' : (data.error || 'Falha no teste.'), res.ok && data.ok ? 'ok' : 'err');
+        ppSetMsg('mp-credential-msg', res.ok && data.ok ? 'Access Token aceito.' : (data.error || 'Falha no teste.'), res.ok && data.ok ? 'ok' : 'err');
     } catch { ppSetMsg('mp-credential-msg', 'Falha de conexão.', 'err'); }
 }
 async function removeMpCredentials() {

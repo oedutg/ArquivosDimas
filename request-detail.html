@@ -418,11 +418,13 @@ function buildExternalPaymentSection(o) {
 // Botão "Pagar com PayPal" (só quando o Worker tem credenciais; senão mantém o fluxo manual)
 function buildPaypalAction(o) {
     if (!o.paypalEnabled) return '';
+    const sandboxHint = o.paypalMode === 'sandbox' ? '<div class="rd-hint">Sandbox: pagamento de teste, sem liberar downloads.</div>' : '';
     if (o.status !== 'ready') {
         return `<div class="rd-pp-wrap"><div class="rd-hint">${t('requestPaypalWhenReady')}</div></div>`;
     }
     return `
     <div class="rd-pp-wrap">
+        ${sandboxHint}
         <div class="rd-err is-hidden" id="rd-pp-err"></div>
         <button class="button button--solid button--block button--large" id="rd-pp-btn" onclick="startPaypal()">${t('requestPayWithPayPal')}</button>
         <div class="rd-hint">${t('requestPaypalRedirectHint')}</div>
@@ -431,7 +433,8 @@ function buildPaypalAction(o) {
 
 function buildPaymentSection(o) {
     const A = o.access || {};
-    if (o.status === 'cancelled') return '';                 // cancelado: nenhum pagamento
+    if (o.status === 'cancelled') return '';
+    if (o.payment?.status === 'test_approved') return paySection('<div class="rd-hint">Pagamento de teste confirmado. Nenhum download foi liberado.</div>');                 // cancelado: nenhum pagamento
     // Caixa de pagamento: só em "Pronto", com valor e sem liberação. Pago: apenas o resumo.
     if (!A.paid && !A.showPayment) return '';
     if (o.externalPayment || o.paymentExternal === true) return buildExternalPaymentSection(o);
@@ -458,6 +461,7 @@ function buildPaymentSection(o) {
                         <div class="rd-pay-sub">${t('requestPaymentCancelledDesc')}</div>
                     </div>
                 </div>
+                <div id="rd-pay-body">${renderCpfStep()}</div>
             </div>`);
     }
 
@@ -667,7 +671,8 @@ async function handlePaypalReturn() {
             body:    JSON.stringify({ token }),
         });
         const data = await res.json().catch(() => ({}));
-        if (data.paid)                      Utils.showNotification(t('requestPaypalApproved'), 'success');
+        if (data.test) Utils.showNotification('Pagamento de teste confirmado. Sem liberação de downloads.', 'info');
+        else if (data.paid)                      Utils.showNotification(t('requestPaypalApproved'), 'success');
         else if (data.status === 'pending') Utils.showNotification(t('requestPaypalPending'), 'info');
         else                                Utils.showNotification(data.error || t('requestPaypalError'), 'error');
     } catch (e) {
@@ -682,8 +687,11 @@ function stopPaypalWatch() { if (_ppWatch) { clearInterval(_ppWatch); _ppWatch =
 function startPaypalWatch(ppOrderId) {
     if (_ppWatch) return;
     const started = Date.now();
+    let busy = false;
     _ppWatch = setInterval(async () => {
         if (Date.now() - started > 10 * 60_000) return stopPaypalWatch();
+        if (busy || document.hidden) return;
+        busy = true;
         try {
             const res  = await session.fetch(`${RD_CFG.paymentsBase}/paypal/capture`, {
                 method:  'POST',
@@ -691,13 +699,14 @@ function startPaypalWatch(ppOrderId) {
                 body:    JSON.stringify({ token: ppOrderId }),
             });
             const data = await res.json().catch(() => ({}));
+            if (data.test || data.status === 'cancelled') { stopPaypalWatch(); loadOrder(); return; }
             if (data.paid) {
                 stopPaypalWatch();
                 Utils.showNotification(t('requestPaypalApproved'), 'success');
                 loadOrder();
             }
-        } catch (e) { console.warn('[paypal-watch]', e.message); }
-    }, 8000);
+        } catch (e) { console.warn('[paypal-watch]', e.message); } finally { busy = false; }
+    }, 20000);
 }
 
 // Voltar (botão do navegador) a partir do PayPal pode restaurar a página do cache com o botão travado
@@ -707,12 +716,16 @@ window.addEventListener('pageshow', e => { if (e.persisted && _lastOrder) loadOr
 function startPolling(mpPaymentId) {
     if (_payState.pollingTimer) clearInterval(_payState.pollingTimer);
 
+    let busy = false; const started = Date.now();
     async function poll() {
+        if (Date.now()-started > 10*60_000) { clearInterval(_payState.pollingTimer); _payState.pollingTimer=null; return; }
+        if (busy || document.hidden) return;
+        busy = true;
         try {
             const res  = await session.fetch(`${RD_CFG.paymentsBase}/payments/${mpPaymentId}/status`);
             const data = await res.json();
 
-            if (data.paid || data.status === 'approved' || data.status === 'completed') {
+            if (data.paid || data.test || data.status === 'cancelled') {
                 clearInterval(_payState.pollingTimer);
                 clearInterval(_payState.countdownTimer);
                 _payState.pollingTimer   = null;
@@ -721,18 +734,13 @@ function startPolling(mpPaymentId) {
                 _payState.pixQrBase64    = null;
                 _payState.pixCopyPaste   = null;
                 loadOrder(); // recarrega para exibir links — não reinicia polling
-            } else if (data.status === 'cancelled') {
-                clearInterval(_payState.pollingTimer);
-                _payState.pollingTimer = null;
-                _payState.mpPaymentId  = null;
-                loadOrder();
             }
         } catch(e) {
             console.warn('[poll]', e.message);
-        }
+        } finally { busy = false; }
     }
 
-    _payState.pollingTimer = setInterval(poll, 5000);
+    _payState.pollingTimer = setInterval(poll, 15000);
     poll(); // imediato
 }
 

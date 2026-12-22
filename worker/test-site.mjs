@@ -7,10 +7,27 @@ sql.exec('CREATE TABLE owner_sessions(token_hash TEXT PRIMARY KEY,email TEXT,exp
 sql.exec(readFileSync(new URL('./migrations/0003_site_orders.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('./migrations/0004_admin_settings.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('./migrations/0005_download_log.sql',import.meta.url),'utf8'));
+sql.exec(readFileSync(new URL('./migrations/0006_payment_indexes.sql',import.meta.url),'utf8'));
 const DB={prepare(q){let args=[];return {bind(...v){args=v;return this},async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}},async run(){return {meta:{changes:Number(sql.prepare(q).run(...args).changes)}}}}},async batch(stmts){sql.exec('BEGIN');try{const results=[];for(const s of stmts)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
 const origin='https://test.workers.dev',env={DB,GOOGLE_CLIENT_ID:'test-client',ADMIN_EMAILS:'admin@example.com',PAYMENT_CREDENTIALS_KEY:'1'.repeat(64)};
 const key=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
+let mpCreated=0,ppCreated=0,ppCaptured=0,mpOrderId,ppOrderId,mpApproved=false,ppApproved=false,ppMode='sandbox',fakePpId='PP123',mpBadAmount=false;
 const jwk=await crypto.subtle.exportKey('jwk',key.publicKey);jwk.kid='test';jwk.alg='RS256';globalThis.fetch=async(url,opts)=>{
+ if(url==='https://api.mercadopago.com/v1/payments'&&opts.method==='POST'){
+   mpCreated++;const b=JSON.parse(opts.body);mpOrderId=b.external_reference;
+   assert.equal(b.transaction_amount,8.42);assert.equal(b.payer.identification.number,'52998224725');assert.ok(opts.headers['X-Idempotency-Key']);
+   return Response.json({id:123456,external_reference:mpOrderId,currency_id:'BRL',payment_method_id:'pix',transaction_amount:8.42,status:'pending',point_of_interaction:{transaction_data:{qr_code:'fake-pix',qr_code_base64:'YWJj'}}});
+ }
+ if(url==='https://api.mercadopago.com/v1/payments/123456')return Response.json({id:123456,external_reference:mpOrderId,currency_id:'BRL',payment_method_id:'pix',transaction_amount:mpBadAmount?0.01:8.42,status:mpApproved?'approved':'pending',live_mode:true});
+ if(url.endsWith('/v2/checkout/orders')&&opts.method==='POST'){
+   ppCreated++;const b=JSON.parse(opts.body);ppOrderId=b.purchase_units[0].custom_id;ppMode=url.includes('sandbox')?'sandbox':'live';
+   assert.equal(b.purchase_units[0].amount.value,'5.00');assert.ok(opts.headers['PayPal-Request-Id']);
+   fakePpId=ppMode==='sandbox'?'PP123':'PP456';return Response.json({id:fakePpId,links:[{rel:'payer-action',href:(ppMode==='sandbox'?'https://www.sandbox.paypal.com':'https://www.paypal.com')+'/checkoutnow?token='+fakePpId}]});
+ }
+ if(url.endsWith('/v2/checkout/orders/'+fakePpId+'/capture')){ppCaptured++;ppApproved=true;return Response.json({status:'COMPLETED'});}
+ if(url.endsWith('/v2/checkout/orders/'+fakePpId))return Response.json({id:fakePpId,status:ppApproved?'COMPLETED':'APPROVED',purchase_units:[{custom_id:ppOrderId,amount:{currency_code:'USD',value:'5.00'},payments:{captures:ppApproved?[{id:'CAP123',status:'COMPLETED',amount:{currency_code:'USD',value:'5.00'}}]:[]}}]});
+ if(url.endsWith('/v1/notifications/verify-webhook-signature'))return Response.json({verification_status:'SUCCESS'});
+ if(url==='https://api-m.paypal.com/v1/oauth2/token')return Response.json({access_token:'fake-live'});
  if(url==='https://api.mercadolibre.com/users/me'){assert.equal(opts.headers.Authorization,'Bearer fake-mp-token');return Response.json({id:123});}
  if(url==='https://api-m.sandbox.paypal.com/v1/oauth2/token'){assert.equal(opts.headers.Authorization,'Basic '+btoa('fake-client:fake-secret'));return Response.json({access_token:'fake-oauth'});}
  if(url==='https://api-m.sandbox.paypal.com/v1/notifications/webhooks/fake-webhook'){assert.equal(opts.headers.Authorization,'Bearer fake-oauth');return Response.json({event_types:[{name:'*'}]});}
@@ -38,7 +55,7 @@ assert.equal((await req('/admin/payment-settings/test','POST',{},admin)).status,
 assert.equal((await req('/admin/payment-settings','PUT',{mp_access_token:'bad'},a)).status,401);
 assert.equal((await req('/admin/paypal-settings','PUT',{sandbox:{client_id:'fake-client',client_secret:'fake-secret',webhook_id:'fake-webhook'}},admin)).status,200);
 const pp=await (await req('/admin/paypal-settings','GET',undefined,admin)).json();
-assert.equal(pp.sandbox.configured,true);assert.equal(pp.live.configured,false);assert.ok(!JSON.stringify(pp).includes('fake-secret'));assert.equal(pp.payments_enabled,false);
+assert.equal(pp.sandbox.configured,true);assert.equal(pp.live.configured,false);assert.ok(!JSON.stringify(pp).includes('fake-secret'));assert.equal(pp.payments_enabled,true);
 const ppTest=await (await req('/admin/paypal-settings/test','POST',{mode:'sandbox'},admin)).json();assert.equal(ppTest.ok,true);assert.equal(ppTest.webhook,'ok');
 const storedCreds=JSON.stringify(sql.prepare("SELECT data FROM owner_admin_settings WHERE key LIKE 'payment_credentials_v1_%'").all());
 for(const s of ['fake-mp-token','fake-wh-secret','fake-secret','fake-client','fake-webhook'])assert.ok(!storedCreds.includes(s));
@@ -86,9 +103,53 @@ const second=await (await req('/admin/downloads?limit=1&cursor='+log.nextCursor,
 assert.equal((await req('/admin/downloads/summary','GET',undefined,a)).status,401);
 assert.equal((await req('/orders/'+id+'/links/disable-all','PUT',undefined,admin)).status,200);
 assert.equal((await get(a)).items[0].link.url,undefined);
+// Realistic simulated payment workflow: ready order, server pricing, no release before provider confirmation.
+assert.equal((await req('/admin/payment-settings','PUT',{mp_access_token:'fake-mp-token',mp_public_key:'fake-public',mp_webhook_secret:'fake-wh-secret'},admin)).status,200);
+assert.equal((await req('/admin/user-pricing/visitor%40example.com','PUT',{mp:{base_amount:8},paypal:{}},admin)).status,200);
+const pixId=(await (await req('/orders','POST',payload,a)).json()).orderId;
+assert.equal((await req('/orders/'+pixId,'PUT',{status:'ready'},admin)).status,200);
+assert.equal((await req('/orders/'+pixId+'/item/0/link','PUT',{url:'https://example.com/pix'},admin)).status,200);
+assert.equal((await req('/orders/'+pixId+'/links/activate-all','PUT',{expiry_hours:24},admin)).status,200);
+assert.equal((await req('/payments/create','POST',{orderId:pixId,cpf:'52998224725'},b)).status,404);
+assert.equal((await req('/download/owner/'+pixId+'/0','GET',undefined,a)).status,403);
+const px=await req('/payments/create','POST',{orderId:pixId,cpf:'52998224725',amount:0.01},a);
+assert.equal(px.status,200,await px.clone().text());assert.equal((await px.json()).amount,8.42);
+assert.equal((await req('/payments/create','POST',{orderId:pixId,cpf:'52998224725'},a)).status,200);assert.equal(mpCreated,1);
+assert.equal((await req('/orders/'+pixId,'PUT',{paymentAmount:1},admin)).status,409);
+assert.equal((await req('/payments/123456/status','GET',undefined,b)).status,404);
+assert.equal((await req('/webhooks/mercadopago?data.id=123456','POST',{},'', 'https://evil.example')).status,401);
+mpApproved=true;
+const ts='1234567890',rid='test-request',mk=await crypto.subtle.importKey('raw',new TextEncoder().encode('fake-wh-secret'),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+const sig=Buffer.from(await crypto.subtle.sign('HMAC',mk,new TextEncoder().encode('id:123456;request-id:'+rid+';ts:'+ts+';'))).toString('hex');
+const hook=()=>worker.fetch(new Request(origin+'/api/owner/webhooks/mercadopago?data.id=123456',{method:'POST',headers:{'x-request-id':rid,'x-signature':'ts='+ts+',v1='+sig}}),env);
+mpBadAmount=true;assert.equal((await hook()).status,503);assert.equal((await req('/download/owner/'+pixId+'/0','GET',undefined,a)).status,403);mpBadAmount=false;
+assert.equal((await hook()).status,200);assert.equal((await hook()).status,200);
+assert.equal((await (await req('/payments/123456/status','GET',undefined,a)).json()).paid,true);
+assert.equal((await req('/download/owner/'+pixId+'/0','GET',undefined,a)).status,302);
+assert.equal((await req('/admin/paypal-settings','PUT',{sandbox:{client_id:'fake-client',client_secret:'fake-secret',webhook_id:'fake-webhook'}},admin)).status,200);
+const adminSite=await login('admin@example.com','admin-site');
+const ppId=(await (await req('/orders','POST',payload,adminSite)).json()).orderId;
+assert.equal((await req('/orders/'+ppId,'PUT',{status:'ready',paymentExternal:true,externalDue:{amount:5,currency:'USD'}},admin)).status,200);
+const ppCreate=await req('/paypal/create','POST',{orderId:ppId},adminSite);assert.equal(ppCreate.status,200,await ppCreate.clone().text());
+assert.equal((await req('/paypal/create','POST',{orderId:ppId},adminSite)).status,200);assert.equal(ppCreated,1);
+assert.equal((await req('/paypal/capture','POST',{token:'PP123'},a)).status,404);
+const ppRes=await (await req('/paypal/capture','POST',{token:'PP123'},adminSite)).json();assert.equal(ppRes.test,true);assert.equal(ppRes.paid,false);assert.equal(ppCaptured,1);
+assert.equal((await (await req('/orders/'+ppId,'GET',undefined,adminSite)).json()).access.paid,false);
+assert.equal((await req('/paypal/capture','POST',{token:'PP123'},adminSite)).status,200);assert.equal(ppCaptured,1);
+assert.equal((await req('/admin/paypal-settings','PUT',{live:{client_id:'live-client',client_secret:'live-secret',webhook_id:'live-webhook'},mode:'live',confirm_live:true},admin)).status,200);
+ppApproved=false;
+const liveId=(await (await req('/orders','POST',payload,b)).json()).orderId;
+assert.equal((await req('/orders/'+liveId,'PUT',{status:'ready',paymentExternal:true,externalDue:{amount:5,currency:'USD'}},admin)).status,200);
+assert.equal((await req('/orders/'+liveId+'/item/0/link','PUT',{url:'https://example.com/paypal'},admin)).status,200);
+assert.equal((await req('/orders/'+liveId+'/links/activate-all','PUT',{expiry_hours:24},admin)).status,200);
+assert.equal((await req('/paypal/create','POST',{orderId:liveId},b)).status,200);
+const ppWebhook=()=>worker.fetch(new Request(origin+'/api/owner/webhooks/paypal/live',{method:'POST',headers:{'Content-Type':'application/json','paypal-auth-algo':'SHA256withRSA','paypal-cert-url':'https://api.paypal.com/cert','paypal-transmission-id':'mock','paypal-transmission-sig':'mock','paypal-transmission-time':'mock'},body:JSON.stringify({event_type:'CHECKOUT.ORDER.APPROVED',resource:{id:'PP456'}})}),env);
+assert.equal((await ppWebhook()).status,200);assert.equal((await ppWebhook()).status,200);assert.equal(ppCaptured,2);
+assert.equal((await (await req('/orders/'+liveId,'GET',undefined,b)).json()).access.paid,true);
+assert.equal((await req('/download/owner/'+liveId+'/0','GET',undefined,b)).status,302);
 assert.equal((await req('/site/logout','POST',{},a)).status,200);
 assert.equal((await req('/orders','GET',undefined,a)).status,401);
 assert.equal((await req('/orders/'+id,'DELETE',undefined,admin)).status,200);
-console.log('PASS: Google login, session isolation, CSRF, orders, admin permissions, payment credential encryption, provider tests, removal, link gating, logout, delete.');
+console.log('PASS: Google login, session isolation, CSRF, orders, admin permissions, payment credential encryption, mocked Pix and PayPal checkout, verified webhooks, idempotency, sandbox isolation, link gating, logout, delete.');
 
 

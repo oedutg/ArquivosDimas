@@ -151,9 +151,10 @@ async function siteAuth(r,env,path,method){
 }
 const orderStatuses=['pending','processing','ready','completed','expired','cancelled'];
 function orderView(order,admin=false){
- const o=structuredClone(order),released=!!o.paymentAccessGranted||!!o.externalPayment;
+ const o=structuredClone(order),released=releasedOrder(o);
  const showLinks=released&&['ready','completed'].includes(o.status);
  o.access={paid:released,showLinks,showPayment:false,showValues:false};
+ if(!admin&&o.payment){delete o.payment.attempt;delete o.payment.startedAt;}
  o.items=(o.items||[]).map((item,index)=>{
   if(item.link){const link=item.link;
    if(admin){if(link.url)item.link.proxyUrl=downloadPath(o.id,index,'admin');}
@@ -189,7 +190,7 @@ async function publicOrders(r,env,path,method){
  }
  if(match){
   const row=await db.prepare('SELECT o.data FROM owner_orders o JOIN owner_order_identity i ON i.order_id=o.id WHERE o.id=? AND i.google_sub=?').bind(match[1],s.sub).first();
-  return row?json(orderView(JSON.parse(row.data))):error('Pedido não encontrado.',404);
+  return row?json(await pricedOrder(env,orderView(JSON.parse(row.data)),await paymentConfig(env))):error('Pedido não encontrado.',404);
  }
  const rows=await db.prepare('SELECT o.data FROM owner_order_identity i JOIN owner_orders o ON o.id=i.order_id WHERE i.google_sub=? ORDER BY i.created_at DESC LIMIT 500').bind(s.sub).all();
  return json({orders:rows.results.map(x=>orderView(JSON.parse(x.data)))});
@@ -205,13 +206,27 @@ async function adminOrders(r,env,path,method){
  const db=env.DB,id=m[1],suffix=m[2],row=await db.prepare('SELECT data FROM owner_orders WHERE id=?').bind(id).first();
  if(!row)return error('Pedido não encontrado.',404);
  const o=JSON.parse(row.data);
- if(method==='GET'&&suffix==='admin')return json(orderView(o,true));
- if(method==='DELETE'&&!suffix){await db.batch([db.prepare('DELETE FROM owner_order_identity WHERE order_id=?').bind(id),db.prepare('DELETE FROM owner_orders WHERE id=?').bind(id)]);return json({success:true});}
+ if(method==='GET'&&suffix==='admin')return json(await pricedOrder(env,orderView(o,true),await paymentConfig(env)));
+ if(method==='DELETE'&&!suffix){if(activePayment(o.payment))return error('Pedido com transação vinculada não pode ser excluído.',409);await db.batch([db.prepare('DELETE FROM owner_order_identity WHERE order_id=?').bind(id),db.prepare('DELETE FROM owner_orders WHERE id=?').bind(id)]);return json({success:true});}
  if(method!=='PUT')return error('Método inválido.',405);
  let input={};try{if(r.body)input=await body(r);if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Dados inválidos.');
   if(!suffix){
-   const allowed=['status','paymentAccessGranted','paymentAmount','paymentDiscount','externalDue'];
-   if(!Object.keys(input).length||Object.keys(input).some(k=>!allowed.includes(k)))return error('Configuração de pagamento ainda indisponível.',501);
+   const allowed=['status','paymentAccessGranted','paymentAmount','paymentDiscount','externalDue','paymentExternal','externalPayment'];
+   if(!Object.keys(input).length||Object.keys(input).some(k=>!allowed.includes(k)))return error('Configuração inválida.',400);
+   if(activePayment(o.payment)&&Object.keys(input).some(k=>['paymentAmount','paymentDiscount','externalDue','paymentExternal','externalPayment','paymentAccessGranted'].includes(k)))return error('Existe uma transação vinculada; não altere os valores ou forma de pagamento.',409);
+   if(activePayment(o.payment)&&['creating','pending'].includes(o.payment.status)&&'status'in input&&input.status!=='ready')return error('Aguarde a conclusão do pagamento antes de alterar o status.',409);
+   if('paymentExternal'in input){if(typeof input.paymentExternal!=='boolean')throw Error('Forma inválida.');o.paymentExternal=input.paymentExternal;}
+   if('externalPayment'in input){
+    const x=input.externalPayment;
+    if(!o.paymentExternal)throw Error('Ative o pagamento externo primeiro.');
+    if(x===null)delete o.externalPayment;
+    else{
+     const amount=monetary(x.amount),currency=currencyCode(x.currency),paidAt=new Date(x.paidAt);
+     const due=(await orderPricing(db,o,await pricingGlobals(db))).paypal;
+     if(amount<=0||currency!==due.currency||amount<due.amount||!Number.isFinite(paidAt.getTime())||paidAt.getTime()>Date.now()+60000)throw Error('Valor, moeda ou data inválidos.');
+     o.externalPayment={amount,currency,paidAt:paidAt.toISOString(),reference:clean(x.reference,100),recordedBy:'admin:manual',recordedAt:new Date().toISOString()};
+    }
+   }
    if('status'in input){if(!orderStatuses.includes(input.status))throw Error('Status inválido.');o.status=input.status;}
    if('paymentAccessGranted'in input){if(typeof input.paymentAccessGranted!=='boolean')throw Error('Acesso inválido.');o.paymentAccessGranted=input.paymentAccessGranted;}
    if('paymentAmount'in input)o.paymentAmount=monetary(input.paymentAmount);
@@ -299,9 +314,9 @@ function credentialPatch(old,input,fields){
 const maskPayment=x=>x?'••••'+x.slice(-4):'';
 const paypalMeta=x=>({configured:!!(x.client_id&&x.client_secret),client_id_masked:maskPayment(x.client_id),webhook_id_set:!!x.webhook_id,webhook_id_masked:maskPayment(x.webhook_id)});
 async function paypalView(env,site,stored){
- return {mode:paymentModes.includes(site.mode)?site.mode:'sandbox',site_url:site.site_url,webhook_url:'',updated_at:site.updated_at||null,updated_by:site.updated_by||'',payments_enabled:false,sandbox:paypalMeta(stored.sandbox),live:paypalMeta(stored.live)};
+ return {mode:paymentModes.includes(site.mode)?site.mode:'sandbox',site_url:site.site_url,webhook_url:site.site_url+PREFIX+'/webhooks/paypal/'+(paymentModes.includes(site.mode)?site.mode:'sandbox'),updated_at:site.updated_at||null,updated_by:site.updated_by||'',payments_enabled:!!(stored[site.mode||'sandbox']?.client_id&&stored[site.mode||'sandbox']?.client_secret&&stored[site.mode||'sandbox']?.webhook_id),sandbox:paypalMeta(stored.sandbox),live:paypalMeta(stored.live)};
 }
-async function testPaymentConnection(env,slot){
+async function testPaymentConnection(env,slot,origin){
  const x=await readPaymentCredentials(env,slot);
  if(slot==='mp'){
   if(!x.mp_access_token)return error('Salve o Access Token primeiro.',400);
@@ -318,9 +333,262 @@ async function testPaymentConnection(env,slot){
  const wh=await fetch(host+'/v1/notifications/webhooks/'+encodeURIComponent(x.webhook_id),{headers:{Authorization:'Bearer '+access},redirect:'error',signal:AbortSignal.timeout(10000)});
  if(wh.status===404)return json({ok:true,webhook:'not_found'});
  if(!wh.ok)return error('Credenciais aceitas, mas não foi possível consultar o webhook.',502);
- const events=(await wh.json()).event_types||[];
+ const info=await wh.json(),events=info.event_types||[];
  const names=events.map(e=>e.name);
- return json({ok:true,webhook:'ok',missing_events:names.includes('*')?[]:['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED'].filter(n=>!names.includes(n))});
+ return json({ok:true,webhook:'ok',url_matches:info.url===origin+PREFIX+'/webhooks/paypal/'+slot,missing_events:names.includes('*')?[]:['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED'].filter(n=>!names.includes(n))});
+}
+
+const orderIdValid=x=>typeof x==='string'&&/^ORD-[a-f0-9-]{36}$/.test(x);
+const providerIdValid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(x);
+const paymentPaid=o=>o.payment?.status==='approved'&&o.payment.live===true;
+const releasedOrder=o=>!!o.paymentAccessGranted||!!o.externalPayment||paymentPaid(o);
+async function hasOpenPayment(db,provider,mode){
+ const q="SELECT id FROM owner_orders WHERE json_extract(data,'$.payment.provider')=? AND json_extract(data,'$.payment.status') IN ('creating','pending')"+(mode?" AND json_extract(data,'$.payment.mode')=?":"")+" LIMIT 1";
+ return !!await db.prepare(q).bind(...(mode?[provider,mode]:[provider])).first();
+}
+const activePayment=p=>p&&['creating','pending','approved','test_approved'].includes(p.status);
+const paymentHost=m=>m==='sandbox'?'https://api-m.sandbox.paypal.com':'https://api-m.paypal.com';
+const cents=x=>Math.round(Number(x)*100);
+const supportedCurrencies=['AUD','BRL','CAD','CHF','CZK','DKK','EUR','GBP','HKD','ILS','MXN','NOK','NZD','PHP','PLN','SEK','SGD','THB','USD'];
+async function paymentConfig(env){
+ const [mp,globals,site]=await Promise.all([readPaymentCredentials(env,'mp'),pricingGlobals(env.DB),setting(env.DB,'paypal_site',{mode:'sandbox'})]);
+ const mode=paymentModes.includes(site.mode)?site.mode:'sandbox',paypal=await readPaymentCredentials(env,mode);
+ return {mp:!!(mp.mp_access_token&&mp.mp_webhook_secret&&globals.mp.mp_public_key),paypal:!!(paypal.client_id&&paypal.client_secret&&paypal.webhook_id),mode,globals};
+}
+async function orderPricing(db,o,globals){
+ const row=await db.prepare('SELECT data FROM owner_user_pricing WHERE email=?').bind(o.user.email.toLowerCase()).first();
+ const user=row?JSON.parse(row.data):{},n=o.items.length;
+ const make=(k,custom,discount,currency)=>{
+  const g=globals[k],u=user[k]||{},base=u.base_amount>0?u.base_amount:g.base_amount;
+  const amount=custom??grossAmount(base*n,g.fee_percent),disc=Math.min(amount,discount??((u.discount||0)*n));
+  return {amount:Math.max(0,(cents(amount)-cents(disc))/100),discount:cents(disc)/100,currency:currency||u.currency||g.currency,fee:g.fee_percent};
+ };
+ return {mp:make('mp',o.paymentAmount,o.paymentDiscount,'BRL'),paypal:make('paypal',o.externalDue?.amount,o.externalDue?.discount,o.externalDue?.currency)};
+}
+async function pricedOrder(env,o,config){
+ const p=await orderPricing(env.DB,o,config.globals),saved=o.payment;
+ if(saved&&activePayment(saved)&&saved.quote)p[saved.provider==='paypal'?'paypal':'mp']=saved.quote;
+ o.valueEffective={method:'mercadopago',...p.mp};o.platformFeePercent=p.mp.fee;
+ o.externalDueEffective=p.paypal;o.externalFeePercent=p.paypal.fee;
+ const eligible=o.status==='ready'&&!releasedOrder(o);
+ const allowedPaypal=config.paypal&&(config.mode==='live'||allow(env).includes(o.user.email.toLowerCase()));
+ o.paypalEnabled=allowedPaypal;
+ o.paypalMode=config.mode;
+ o.paymentAvailable=o.paymentExternal?allowedPaypal:config.mp;
+ o.access={paid:releasedOrder(o),showLinks:releasedOrder(o)&&['ready','completed'].includes(o.status),showPayment:eligible&&(o.paymentExternal?allowedPaypal&&p.paypal.amount>0:config.mp&&p.mp.amount>0),showValues:eligible||releasedOrder(o)};
+ return o;
+}
+async function paymentFetch(url,opts={}){
+ const res=await fetch(url,{...opts,redirect:'error',signal:AbortSignal.timeout(12000)});
+ if(!res.ok){const e=new Error('provider_error');e.providerStatus=res.status;throw e;}
+ return res.json();
+}
+async function ppToken(env,mode){
+ const c=await readPaymentCredentials(env,mode);
+ if(!c.client_id||!c.client_secret)throw new Error('provider_credentials');
+ const data=await paymentFetch(paymentHost(mode)+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+btoa(c.client_id+':'+c.client_secret),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials'});
+ if(typeof data.access_token!=='string'||!data.access_token)throw new Error('provider_token');
+ return data.access_token;
+}
+async function ppCall(env,mode,path,opts={},token){
+ return paymentFetch(paymentHost(mode)+path,{...opts,headers:{Authorization:'Bearer '+(token||await ppToken(env,mode)),'Content-Type':'application/json',...opts.headers}});
+}
+async function mpCall(env,path,opts={}){
+ const c=await readPaymentCredentials(env,'mp');
+ if(!c.mp_access_token)throw new Error('provider_credentials');
+ return paymentFetch('https://api.mercadopago.com'+path,{...opts,headers:{Authorization:'Bearer '+c.mp_access_token,'Content-Type':'application/json',...opts.headers}});
+}
+async function paymentRow(db,id,sub){
+ return sub?db.prepare('SELECT o.data FROM owner_orders o JOIN owner_order_identity i ON o.id=i.order_id WHERE o.id=? AND i.google_sub=?').bind(id,sub).first():db.prepare('SELECT data FROM owner_orders WHERE id=?').bind(id).first();
+}
+async function paymentRowByProvider(db,provider,id,sub){
+ const col=provider==='paypal'?'paypalOrderId':'mpPaymentId';
+ const q="SELECT o.data FROM owner_orders o "+(sub?'JOIN owner_order_identity i ON o.id=i.order_id ':'')+"WHERE json_extract(o.data,'$.payment."+col+"')=?"+(sub?' AND i.google_sub=?':'');
+ return db.prepare(q).bind(...(sub?[id,sub]:[id])).first();
+}
+async function updatePayment(db,id,attempt,fn){
+ for(let i=0;i<5;i++){
+  const row=await paymentRow(db,id);if(!row)throw new Error('order_missing');
+  const o=JSON.parse(row.data);
+  if(o.payment?.attempt!==attempt)throw new Error('payment_changed');
+  const changed=fn(o);
+  if(changed===false)return o;
+  o.updatedAt=new Date().toISOString();
+  const res=await db.prepare('UPDATE owner_orders SET data=? WHERE id=? AND data=?').bind(JSON.stringify(o),id,row.data).run();
+  if(res.meta.changes)return o;
+ }
+ throw new Error('payment_conflict');
+}
+const safeApproveUrl=(url,mode)=>{
+ try{const u=new URL(url);return u.protocol==='https:'&&u.hostname===(mode==='sandbox'?'www.sandbox.paypal.com':'www.paypal.com')&&!u.username&&!u.password?u.href:null;}catch{return null;}
+};
+function cpfValid(value){
+ if(typeof value!=='string'||!/^\d{11}$/.test(value)||/^(\d)\1{10}$/.test(value))return false;
+ for(let n=9;n<=10;n++){let sum=0;for(let i=0;i<n;i++)sum+=Number(value[i])*(n+1-i);if(((sum*10)%11)%10!==Number(value[n]))return false;}return true;
+}
+const makePaymentResponse=p=>p.provider==='paypal'?{approveUrl:p.approveUrl,token:p.paypalOrderId,status:p.status}:{paymentId:p.mpPaymentId,pixCopyPaste:p.pixCopyPaste,pixQrBase64:p.pixQrBase64,amount:p.quote.amount,expiresAt:p.expiresAt,status:p.status};
+const statusResponse=o=>({paid:paymentPaid(o),status:o.payment?.status||'pending',test:o.payment?.status==='test_approved'});
+async function reservePayment(env,r,o,row,provider,config,quote){
+ const old=o.payment;
+ if(activePayment(old)){
+  if(old.provider!==provider)throw new Error('payment_changed');
+  if(old.status==='approved'||old.status==='test_approved')return old;
+  if(old.status==='pending')return old;
+  if(Date.now()-old.startedAt>60*60*1000)throw new Error('payment_review');
+  return old;
+ }
+ const p={provider,attempt:crypto.randomUUID(),status:'creating',startedAt:Date.now(),quote,...(provider==='paypal'?{mode:config.mode}:{})};
+ o.payment=p;o.updatedAt=new Date().toISOString();
+ const result=await env.DB.prepare('UPDATE owner_orders SET data=? WHERE id=? AND data=?').bind(JSON.stringify(o),o.id,row.data).run();
+ if(!result.meta.changes)throw new Error('payment_conflict');
+ return p;
+}
+async function syncMp(env,o,data){
+ const p=o.payment;
+ if(p.provider!=='mercadopago'||String(data.id)!==String(p.mpPaymentId)||data.external_reference!==o.id||data.currency_id!=='BRL'||data.payment_method_id!=='pix'||cents(data.transaction_amount)!==cents(p.quote.amount))throw new Error('payment_mismatch');
+ const revoked=['refunded','charged_back','cancelled'].includes(data.status)||Number(data.transaction_amount_refunded||0)>0,isApproved=data.status==='approved'&&!revoked;
+ if(p.status==='approved'&&!revoked&&!isApproved)return o;
+ return updatePayment(env.DB,o.id,p.attempt,x=>{
+  const a=x.payment;
+  if(a.status==='approved'&&!revoked)return false;
+  if(a.status==='cancelled')return false;
+  if(a.status==='pending'&&!isApproved&&!revoked&&data.status!=='rejected')return false;
+  if(isApproved){a.live=data.live_mode===true;a.status=a.live?'approved':'test_approved';a.paidAt=data.date_approved||new Date().toISOString();}
+  else if(revoked||data.status==='rejected'){a.status='cancelled';a.live=false;}
+  else a.status='pending';
+  delete a.pixQrBase64;delete a.pixCopyPaste;
+  if(a.status==='pending'){a.pixQrBase64=p.pixQrBase64;a.pixCopyPaste=p.pixCopyPaste;}
+ });
+}
+async function syncPaypal(env,o,token){
+ const p=o.payment;
+ if(p.status==='cancelled')return o;
+ if(p.provider!=='paypal'||!p.paypalOrderId)throw new Error('payment_mismatch');
+ const path='/v2/checkout/orders/'+encodeURIComponent(p.paypalOrderId);
+ const get=()=>ppCall(env,p.mode,path,{},token);
+ let data=await get();
+ const validate=d=>{
+  const unit=d.purchase_units?.[0];
+  if(d.id!==p.paypalOrderId||d.purchase_units?.length!==1||unit?.custom_id!==o.id||unit?.amount?.currency_code!==p.quote.currency||cents(unit.amount.value)!==cents(p.quote.amount))throw new Error('payment_mismatch');
+  return unit;
+ };
+ validate(data);
+ if(data.status==='APPROVED'){
+  try{await ppCall(env,p.mode,path+'/capture',{method:'POST',headers:{'PayPal-Request-Id':p.attempt},body:'{}'},token);}catch{}
+  data=await get();
+ }
+ const unit=validate(data);
+ const caps=unit.payments?.captures||[],cap=caps.length===1?caps[0]:null;
+ if(cap&&['REFUNDED','PARTIALLY_REFUNDED','DECLINED'].includes(cap.status)){
+  return updatePayment(env.DB,o.id,p.attempt,x=>{x.payment.status='cancelled';x.payment.live=false;if(x.externalPayment?.recordedBy==='paypal:auto')delete x.externalPayment;});
+ }
+ if(data.status==='VOIDED')return updatePayment(env.DB,o.id,p.attempt,x=>{x.payment.status='cancelled';x.payment.live=false;});
+ if(data.status!=='COMPLETED'||cap?.status!=='COMPLETED')return o;
+ if(cap.amount?.currency_code!==p.quote.currency||cents(cap.amount.value)!==cents(p.quote.amount)||!providerIdValid(cap.id))throw new Error('payment_mismatch');
+ return updatePayment(env.DB,o.id,p.attempt,x=>{
+  if(['approved','test_approved','cancelled'].includes(x.payment.status))return false;
+  const live=p.mode==='live',paidAt=cap.create_time||new Date().toISOString();
+  x.payment.status=live?'approved':'test_approved';x.payment.live=live;x.payment.paidAt=paidAt;x.payment.captureId=cap.id;
+  if(live)x.externalPayment={amount:p.quote.amount,currency:p.quote.currency,discount:p.quote.discount,reference:cap.id,paidAt,recordedAt:new Date().toISOString(),recordedBy:'paypal:auto'};
+ });
+}
+async function checkoutRoutes(r,env,path,method){
+ const mpStatus=path.match(/^\/api\/owner\/payments\/([0-9]{1,40})\/status$/);
+ const isMp=path===PREFIX+'/payments/create',isPp=path===PREFIX+'/paypal/create',capture=path===PREFIX+'/paypal/capture';
+ if(!mpStatus&&!isMp&&!isPp&&!capture)return null;
+ if(method!==(mpStatus?'GET':'POST'))return error('Método inválido.',405);
+ const s=await siteSession(r,env);if(!s)return error('Faça login para continuar.',401);
+ try{
+  const input=mpStatus?{}:await body(r);
+  if(capture||mpStatus){
+   const id=mpStatus?mpStatus[1]:input.token,provider=mpStatus?'mercadopago':'paypal';
+   if(!providerIdValid(id))return error('Pagamento inválido.',400);
+   const row=await paymentRowByProvider(env.DB,provider,id,s.sub);if(!row)return error('Pagamento não encontrado.',404);
+   const o=JSON.parse(row.data);
+   if(['approved','test_approved','cancelled'].includes(o.payment.status))return json(statusResponse(o));
+   const next=mpStatus?await syncMp(env,o,await mpCall(env,'/v1/payments/'+id)):await syncPaypal(env,o);
+   return json(statusResponse(next));
+  }
+  if(!orderIdValid(input.orderId)||(isMp&&!cpfValid(input.cpf)))return error('Pedido ou CPF inválido.',400);
+  const row=await paymentRow(env.DB,input.orderId,s.sub);if(!row)return error('Pedido não encontrado.',404);
+  const o=JSON.parse(row.data),provider=isMp?'mercadopago':'paypal';
+  if(o.status!=='ready'||releasedOrder(o)||!!o.paymentExternal!==isPp)return error('Pedido não disponível para este pagamento.',409);
+  const config=await paymentConfig(env),prices=await orderPricing(env.DB,o,config.globals);
+  const quote=isMp?prices.mp:prices.paypal;
+  if(isMp?!config.mp:!config.paypal||(config.mode==='sandbox'&&!allow(env).includes(s.user.email.toLowerCase())))return error('Pagamento não configurado para este pedido.',503);
+  if(!Number.isFinite(quote.amount)||quote.amount<=0||quote.amount>1000000||(isPp&&!supportedCurrencies.includes(quote.currency)))return error('Valor ou moeda inválido.',400);
+  const p=await reservePayment(env,r,o,row,provider,config,quote);
+  if(p.status==='test_approved')return error('Teste concluído. Nenhum download foi liberado.',409);
+  if(p.status==='pending')return json(makePaymentResponse(p));
+  if(p.status!=='creating')return error('Pagamento já concluído.',409);
+  let patch;
+  try{
+  if(isMp){
+   const expiresAt=new Date(p.startedAt+60*60*1000).toISOString();
+   const data=await mpCall(env,'/v1/payments',{method:'POST',headers:{'X-Idempotency-Key':p.attempt},body:JSON.stringify({transaction_amount:p.quote.amount,description:'Pedido '+o.id,payment_method_id:'pix',external_reference:o.id,date_of_expiration:expiresAt,notification_url:new URL(r.url).origin+PREFIX+'/webhooks/mercadopago',payer:{email:s.user.email,identification:{type:'CPF',number:input.cpf}}})});
+   if(!/^\d{1,40}$/.test(String(data.id))||data.external_reference!==o.id||cents(data.transaction_amount)!==cents(p.quote.amount)||data.currency_id!=='BRL'||data.payment_method_id!=='pix')throw new Error('payment_mismatch');
+   const tx=data.point_of_interaction?.transaction_data;
+   if(!tx?.qr_code||!tx.qr_code_base64||! /^[A-Za-z0-9+/=]+$/.test(tx.qr_code_base64)||tx.qr_code_base64.length>150000)throw new Error('payment_qr');
+   patch={mpPaymentId:String(data.id),pixCopyPaste:tx.qr_code,pixQrBase64:tx.qr_code_base64,expiresAt:data.date_of_expiration||expiresAt};
+  }else{
+   const url=new URL('/request-detail.html',r.url);url.searchParams.set('id',o.id);
+   url.searchParams.set('paypal','cancel');const cancel=url.href;url.searchParams.set('paypal','return');
+   const data=await ppCall(env,p.mode,'/v2/checkout/orders',{method:'POST',headers:{'PayPal-Request-Id':p.attempt},body:JSON.stringify({intent:'CAPTURE',purchase_units:[{custom_id:o.id,amount:{currency_code:p.quote.currency,value:p.quote.amount.toFixed(2)}}],payment_source:{paypal:{experience_context:{return_url:url.href,cancel_url:cancel,user_action:'PAY_NOW',shipping_preference:'NO_SHIPPING'}}}})});
+   const approveUrl=safeApproveUrl(data.links?.find(l=>['approve','payer-action'].includes(l.rel))?.href,p.mode);
+   if(!providerIdValid(data.id)||!approveUrl)throw new Error('payment_redirect');
+   patch={paypalOrderId:data.id,approveUrl};
+  }
+  }catch(e){
+   // A definitive rejection means no charge was created. Ambiguous failures keep the idempotency reservation.
+   if([400,401,403,422].includes(e.providerStatus))await updatePayment(env.DB,o.id,p.attempt,x=>{if(x.payment.status!=='creating')return false;x.payment.status='cancelled';x.payment.live=false;});
+   throw e;
+  }
+  const saved=await updatePayment(env.DB,o.id,p.attempt,x=>{if(x.payment.status!=='creating')return false;Object.assign(x.payment,patch,{status:'pending'});});
+  return json(makePaymentResponse(saved.payment));
+ }catch(e){return error(['payment_review','payment_changed','payment_conflict'].includes(e.message)?'Pagamento em processamento. Consulte o pedido antes de tentar novamente.':'Não foi possível concluir a operação de pagamento. Tente consultar novamente.',502);}
+}
+async function webhookRoutes(r,env,path,method){
+ const mp=path===PREFIX+'/webhooks/mercadopago',m=path.match(/^\/api\/owner\/webhooks\/paypal\/(sandbox|live)$/);
+ if(!mp&&!m)return null;
+ if(method!=='POST')return error('Método inválido.',405);
+ try{
+  if(mp){
+   const cred=await readPaymentCredentials(env,'mp'),id=new URL(r.url).searchParams.get('data.id'),rid=r.headers.get('x-request-id');
+   const sig=Object.fromEntries((r.headers.get('x-signature')||'').split(',').map(v=>v.trim().split('=')));
+   if(!cred.mp_webhook_secret||!id||! /^\d{1,40}$/.test(id)||!rid||! /^\d{1,16}$/.test(sig.ts||'')||! /^[a-f0-9]{64}$/i.test(sig.v1||''))return error('Assinatura inválida.',401);
+   const key=await crypto.subtle.importKey('raw',paymentEncoder.encode(cred.mp_webhook_secret),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+   const signature=Uint8Array.from(sig.v1.match(/../g),b=>parseInt(b,16));
+   if(!await crypto.subtle.verify('HMAC',key,signature,paymentEncoder.encode('id:'+id+';request-id:'+rid+';ts:'+sig.ts+';')))return error('Assinatura inválida.',401);
+   const data=await mpCall(env,'/v1/payments/'+id);
+   if(!orderIdValid(data.external_reference))return json({ok:true});
+   const row=await paymentRow(env.DB,data.external_reference);if(!row)return json({ok:true});
+   const o=JSON.parse(row.data);
+   if(o.payment?.provider==='mercadopago'&&o.payment.status==='creating')return error('Pagamento em processamento.',503);
+   if(String(o.payment?.mpPaymentId)===id)await syncMp(env,o,data);
+  }else{
+   const event=await body(r),mode=m[1],cred=await readPaymentCredentials(env,mode);
+   if(!cred.webhook_id)return error('Webhook não configurado.',503);
+   if(!['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED','PAYMENT.CAPTURE.REFUNDED','PAYMENT.CAPTURE.REVERSED','PAYMENT.CAPTURE.DENIED'].includes(event.event_type))return json({ok:true});
+   const id=event.event_type==='CHECKOUT.ORDER.APPROVED'?event.resource?.id:event.resource?.supplementary_data?.related_ids?.order_id;
+   const revoked=['PAYMENT.CAPTURE.REFUNDED','PAYMENT.CAPTURE.REVERSED','PAYMENT.CAPTURE.DENIED'].includes(event.event_type);
+   const capUrl=event.resource?.links?.find(l=>l.rel==='up')?.href||'';
+   const relatedCapture=event.resource?.supplementary_data?.related_ids?.capture_id||capUrl.match(/\/v2\/payments\/captures\/([A-Za-z0-9_-]+)$/)?.[1]||(event.event_type==='PAYMENT.CAPTURE.REVERSED'?event.resource?.id:null);
+   let row=providerIdValid(id)?await paymentRowByProvider(env.DB,'paypal',id):null;
+   if(!row&&revoked&&providerIdValid(relatedCapture))row=await env.DB.prepare("SELECT data FROM owner_orders WHERE json_extract(data,'$.payment.captureId')=? AND json_extract(data,'$.payment.mode')=?").bind(relatedCapture,mode).first();
+   if(!row)return error('Pedido em processamento.',503);
+   const o=JSON.parse(row.data);if(o.payment.mode!==mode)return error('Ambiente inválido.',400);
+   const headers={auth_algo:'paypal-auth-algo',cert_url:'paypal-cert-url',transmission_id:'paypal-transmission-id',transmission_sig:'paypal-transmission-sig',transmission_time:'paypal-transmission-time'};
+   const proof=Object.fromEntries(Object.entries(headers).map(([k,v])=>[k,r.headers.get(v)]));
+   if(Object.values(proof).some(v=>!v))return error('Assinatura inválida.',401);
+   const token=await ppToken(env,mode);
+   const checked=await ppCall(env,mode,'/v1/notifications/verify-webhook-signature',{method:'POST',body:JSON.stringify({...proof,webhook_id:cred.webhook_id,webhook_event:event})},token);
+   if(checked.verification_status!=='SUCCESS')return error('Assinatura inválida.',401);
+   if(revoked&&o.payment.captureId&&(relatedCapture===o.payment.captureId||id===o.payment.paypalOrderId)){
+    await updatePayment(env.DB,o.id,o.payment.attempt,x=>{x.payment.status='cancelled';x.payment.live=false;if(x.externalPayment?.recordedBy==='paypal:auto')delete x.externalPayment;});
+   }else await syncPaypal(env,o,token);
+  }
+  return json({ok:true});
+ }catch{return error('Não foi possível verificar o pagamento.',503);}
 }
 
 async function adminSettings(r,env,path,method,session){
@@ -329,7 +597,7 @@ async function adminSettings(r,env,path,method,session){
  if(map[path]){
   const key=map[path],prev=await setting(db,key,settingsDefaults[key]);
   let cred=key==='mp'?await readPaymentCredentials(env,'mp'):{};
-  const result=v=>({...v,total_amount:grossAmount(v.base_amount,v.fee_percent),...(key==='mp'?{mp_public_key:v.mp_public_key||'',mp_configured:!!(cred.mp_access_token&&v.mp_public_key),mp_webhook_configured:!!cred.mp_webhook_secret,payments_enabled:false}:{})});
+  const result=v=>({...v,total_amount:grossAmount(v.base_amount,v.fee_percent),...(key==='mp'?{mp_public_key:v.mp_public_key||'',mp_configured:!!(cred.mp_access_token&&v.mp_public_key),mp_webhook_configured:!!cred.mp_webhook_secret,webhook_url:new URL(r.url).origin+PREFIX+'/webhooks/mercadopago',payments_enabled:!!(cred.mp_access_token&&cred.mp_webhook_secret&&v.mp_public_key)}:{})});
   if(method==='GET')return json(result(prev));
   if(method!=='PUT')return error('Método inválido.',405);
   try{
@@ -340,6 +608,7 @@ async function adminSettings(r,env,path,method,session){
    if('currency'in x&&key==='paypal')prev.currency=currencyCode(x.currency);
    const stmts=[];
    if(key==='mp'){
+    if(x.remove_credentials===true||'mp_access_token'in x||'mp_webhook_secret'in x){if(await hasOpenPayment(db,'mercadopago'))throw Error('Há pagamentos Pix pendentes. Aguarde a confirmação antes de trocar as credenciais.');}
     if(x.remove_credentials===true){
      if('mp_access_token'in x||'mp_public_key'in x||'mp_webhook_secret'in x)throw Error('Remova ou substitua as credenciais, não ambos.');
      cred={};prev.mp_public_key='';
@@ -360,7 +629,7 @@ async function adminSettings(r,env,path,method,session){
    const slot=path.endsWith('/paypal-settings/test')?(await body(r))?.mode:'mp';
    if(slot!=='mp'&&!paymentModes.includes(slot))return error('Ambiente inválido.',400);
    if(path.endsWith('/paypal-settings/test')&&slot==='mp')return error('Ambiente inválido.',400);
-   return await testPaymentConnection(env,slot);
+   return await testPaymentConnection(env,slot,new URL(r.url).origin);
   }catch{return error('Não foi possível testar a conexão com o provedor.',502);}
  }
  if(path===PREFIX+'/admin/paypal-settings'){
@@ -374,6 +643,7 @@ async function adminSettings(r,env,path,method,session){
    const stmts=[];
    if('site_url'in x){if(typeof x.site_url!=='string'||x.site_url.replace(/\/$/,'')!==origin)throw Error('Use a origem deste site.');site.site_url=origin;}
    for(const m of paymentModes)if(m in x){
+    if(await hasOpenPayment(db,'paypal',m))throw Error('Há pagamentos PayPal pendentes neste ambiente.');
     if(validObject(x[m])&&x[m].remove===true&&Object.keys(x[m]).length===1){
      stored[m]={};stmts.push(db.prepare('DELETE FROM owner_admin_settings WHERE key=?').bind(credentialSlot(m)));
     }else{
@@ -413,7 +683,7 @@ async function adminSettings(r,env,path,method,session){
 }
 
 const downloadPath=(id,index,actor)=>PREFIX+'/download/'+actor+'/'+encodeURIComponent(id)+'/'+index;
-function isUsableLink(o,link){return !!link?.url&&!link.disabled&&(!link.expiresAt||Date.parse(link.expiresAt)>Date.now())&&['ready','completed'].includes(o.status)&&(o.paymentAccessGranted===true||!!o.externalPayment);}
+function isUsableLink(o,link){return !!link?.url&&!link.disabled&&(!link.expiresAt||Date.parse(link.expiresAt)>Date.now())&&['ready','completed'].includes(o.status)&&releasedOrder(o);}
 async function downloadIP(db,r){
  const ip=r.headers.get('CF-Connecting-IP');if(!ip)return '';
  // A chave não é retornada ao painel. O IP original não é armazenado.
@@ -498,10 +768,15 @@ export default {async fetch(request,env){
   const u=new URL(request.url), path=u.pathname, method=request.method;
   if(!path.startsWith(PREFIX+'/'))return env.ASSETS?env.ASSETS.fetch(request):new Response('Not found',{status:404});
   if(!['GET','POST','PUT','DELETE'].includes(method))return error('Método não permitido.',405);
-  if(method!=='GET' && request.headers.get('Origin')!==u.origin)return error('Origem não autorizada.',403);
+  if(method!=='GET' && !/^\/api\/owner\/webhooks\/(mercadopago|paypal\/(sandbox|live))$/.test(path) && request.headers.get('Origin')!==u.origin)return error('Origem não autorizada.',403);
   if(!env.DB || !env.GOOGLE_CLIENT_ID || !allow(env).length)return error('Administração ainda não configurada.',503);
   try{
-    if(path===PREFIX+'/health'&&method==='GET')return json({mercadopago:'cobranças desativadas',paypal:'cobranças desativadas',timestamp:new Date().toISOString()});
+    if(path===PREFIX+'/health'&&method==='GET'){
+      if(!await currentSession(request,env))return json({ok:true,timestamp:new Date().toISOString()});
+      const cfg=await paymentConfig(env);return json({mercadopago:cfg.mp?'credenciais cadastradas':'não configurado',paypal:cfg.paypal?'credenciais cadastradas ('+cfg.mode+')':'não configurado',timestamp:new Date().toISOString()});
+    }
+    const webhook=await webhookRoutes(request,env,path,method);if(webhook)return webhook;
+    const checkout=await checkoutRoutes(request,env,path,method);if(checkout)return checkout;
     const siteAuthResponse=await siteAuth(request,env,path,method);if(siteAuthResponse)return siteAuthResponse;
     const delivery=await downloadRequest(request,env,path,method);if(delivery)return delivery;
     const ordersResponse=await publicOrders(request,env,path,method);if(ordersResponse)return ordersResponse;
