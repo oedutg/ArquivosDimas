@@ -79,7 +79,7 @@ const CardAdapters = {
             status: Utils.getMatchStatus(item),
             hasVideo: !!item.has_embed_video,
             header: {
-                logo: Utils.competitionLogoUrl(item.competition?.name, item.utcDate),
+                logo: item.competition?.logo || Utils.competitionLogoUrl(item.competition?.name, item.utcDate),
                 logoAlt: item.competition?.name,
                 title: LanguageManager.translateText(item.competition?.name) || 'N/A',
                 subtitle: LanguageManager.translateText(item.competition?.phase) || ''

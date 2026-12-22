@@ -42,7 +42,7 @@ const APIService = {
     },
 
     async fetchTodayInHistory() {
-        const base = 'https://api.limaalef.com/archive/matches';
+        const base = CONFIG.CONTEXT_API_URL;
         const url = new URL(base);
         url.searchParams.set('today_in_history', 'true');
         url.searchParams.set('fields', 'id,date,home_team,away_team,championship,image');

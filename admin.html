@@ -83,6 +83,9 @@
                         </span> 
                         Pedidos
                     </button>
+                    <button type="button" class="adm-nav-item" data-panel="catalog" onclick="switchPanel('catalog')">
+                        <span class="adm-nav-icon"><svg viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10" rx="2" fill="none" stroke="currentColor"/><path d="M4 4h4M4 6h4M4 8h4" stroke="currentColor"/></svg></span> Acervo
+                    </button>
                     <button type="button" class="adm-nav-item" data-panel="downloads" onclick="switchPanel('downloads')">
                         <span class="adm-nav-icon">
                             <svg viewBox="0 0 12 12"><path d="M5.25 1h1.5v4.9l1.7-1.7 1.05 1.05L6 8.9 2.5 5.25 3.55 4.2l1.7 1.7z"/><path d="M1.5 10h9v1.2h-9z"/></svg>
@@ -127,6 +130,26 @@
             <!-- Conteúdo -->
             <div class="adm-main">
                 <!-- PAINEL: TIMES E NARRADORES (carrosséis da home) -->
+                <div class="adm-panel" id="panel-catalog">
+                    <h2>Acervo próprio</h2>
+                    <p id="cat-message" role="status"></p>
+                    <div id="cat-list">
+                        <form id="cat-filter" style="display:flex;gap:8px;margin:12px 0">
+                            <input id="cat-search" class="action-btn btn-ghost" style="flex:1;min-width:0;text-align:left" placeholder="Buscar jogo, data ou fonte">
+                            <button class="action-btn btn-primary">Buscar</button>
+                        </form>
+                        <div id="cat-results"></div>
+                        <div style="display:flex;justify-content:space-between"><button id="cat-prev" class="action-btn btn-ghost">Anterior</button><button id="cat-next" class="action-btn btn-ghost">Próxima</button></div>
+                    </div>
+                    <div id="cat-editor" hidden>
+                        <button id="cat-back" class="action-btn btn-ghost">‹ Voltar ao acervo</button>
+                        <h3 id="cat-title"></h3><p id="cat-subtitle"></p>
+                        <label for="cat-external">ID na API de informações (opcional)</label>
+                        <input id="cat-external" class="action-btn btn-ghost" style="display:block;width:100%;text-align:left" placeholder="ID externo">
+                        <button id="cat-enrich" class="action-btn btn-ghost" style="margin:10px 0">Cruzar com API</button>
+                        <div id="cat-sources"></div>
+                    </div>
+                </div>
                 <div class="adm-panel" id="panel-browse">
                     <div class="bn-toolbar"><h2 class="block-title">Carrosséis da página inicial</h2></div>
                     <div class="br-columns">
@@ -800,6 +823,7 @@
     <script src="js/banner.js"></script>
     <script src="js/admin-banners.js"></script>
     <script src="js/admin-browse.js"></script>
+    <script src="js/admin-catalog.js"></script>
     <script src="js/api_service.js"></script>
     <script src="js/managers.js"></script>
     <script src="https://accounts.google.com/gsi/client" async></script>
@@ -1439,6 +1463,7 @@ function switchPanel(name) {
     }
     if (name === 'banners') AdminBanners.load();
     if (name === 'browse') AdminBrowse.load();
+    if (name === 'catalog') {const id=new URLSearchParams(location.search).get('id');if(id)AdminCatalog.open(id);else AdminCatalog.load();}
     if (name === 'downloads') AdminDownloads.load();
     if (name === 'user-pricing') AdminUserPricing.load();
     if (name === 'paypal-settings') {
@@ -1489,6 +1514,8 @@ function showDashboard() {
     loadOrders();
     const m = location.hash.match(/^#order=(.+)$/);
     if (m) openOrder(decodeURIComponent(m[1]));
+    const catalogId=new URLSearchParams(location.search).get("id");
+    if(catalogId) switchPanel("catalog");
 }
 session.restore().then(ok => { if (ok) showDashboard(); else session.login({onSuccess:showDashboard}); });
 

@@ -40,7 +40,7 @@ const App = {
     readUrlParams() {
         const { sport, id, page, raw: params } = Utils.getUrlParams();
 
-        if (id > 0) {
+        if (id) {
             window.location.replace(`match.html?id=${id}&sport=${sport}`);
             return true;
         }

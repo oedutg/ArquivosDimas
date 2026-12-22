@@ -8,6 +8,8 @@ sql.exec(readFileSync(new URL('./migrations/0003_site_orders.sql',import.meta.ur
 sql.exec(readFileSync(new URL('./migrations/0004_admin_settings.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('./migrations/0005_download_log.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('./migrations/0006_payment_indexes.sql',import.meta.url),'utf8'));
+sql.exec(readFileSync(new URL('./migrations/0007_catalog.sql',import.meta.url),'utf8'));
+sql.exec("INSERT INTO owner_catalog_games(id,date,home,away) VALUES('game','2026-01-01','Home','Away'); INSERT INTO owner_catalog_sources(id,game_id,station,active) VALUES('123','game','TV',1);");
 const DB={prepare(q){let args=[];return {bind(...v){args=v;return this},async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}},async run(){return {meta:{changes:Number(sql.prepare(q).run(...args).changes)}}}}},async batch(stmts){sql.exec('BEGIN');try{const results=[];for(const s of stmts)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
 const origin='https://test.workers.dev',env={DB,GOOGLE_CLIENT_ID:'test-client',ADMIN_EMAILS:'admin@example.com',PAYMENT_CREDENTIALS_KEY:'1'.repeat(64)};
 const key=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);

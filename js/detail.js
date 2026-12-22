@@ -332,7 +332,7 @@ const CollectionApp = {
         const { id, sport, page, raw: params } = Utils.getUrlParams();
 
         // Redireciona se vier com ?id=
-        if (id > 0) {
+        if (id) {
             window.location.replace(`match.html?id=${id}&sport=${sport}`);
             return true;
         }

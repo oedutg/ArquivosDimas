@@ -333,7 +333,7 @@ const Utils = {
         const params = new URLSearchParams(window.location.search);
         return {
             sport : this.parseSport(params.get('sport')),
-            id    : parseInt(params.get('id'))   || 0,
+            id    : params.get('id') || '',
             page  : parseInt(params.get('page')) || 0,
             raw   : params,
         };

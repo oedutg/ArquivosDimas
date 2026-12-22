@@ -1,32 +1,32 @@
 const CONFIG = {
     API_URLS: {
-        football: 'https://api-archive.limaalef.com/v2/matches/football/?',
-        multisport: 'https://api-archive.limaalef.com/v2/matches/multisport/?',
-        allsports: 'https://api-archive.limaalef.com/v2/matches/all/?',
-        motor: 'https://api-archive.limaalef.com/v2/motorsport/?',
-        carnaval: 'https://api.limaalef.com/archive/matches?type=carnaval'
+        football: location.origin + '/api/owner/catalog/v2/matches/football/?',
+        multisport: location.origin + '/api/owner/catalog/v2/matches/multisport/?',
+        allsports: location.origin + '/api/owner/catalog/v2/matches/all/?',
+        motor: location.origin + '/api/owner/catalog/v2/motorsport/?',
+        carnaval: location.origin + '/api/owner/catalog/v2/matches/carnaval/?'
     },
     CF_API_URLS: {
-        football: 'https://api-archive.limaalef.com/v2/matches/football/',
-        multisport: 'https://api-archive.limaalef.com/v2/matches/multisport/',
-        motor: 'https://api-archive.limaalef.com/v2/motorsport/',
-        carnaval: 'https://api-archive.limaalef.com/matches/carnaval'
+        football: location.origin + '/api/owner/catalog/v2/matches/football',
+        multisport: location.origin + '/api/owner/catalog/v2/matches/multisport',
+        motor: location.origin + '/api/owner/catalog/v2/motorsport',
+        carnaval: location.origin + '/api/owner/catalog/v2/matches/carnaval'
     },
     // API administrativa (busca de times/narradores no admin). Exige "Authorization: Bearer <token da sessão admin>".
-    ADMIN_API_BASE:    'https://api-archive.limaalef.com/v2/admin',
+    ADMIN_API_BASE:    location.origin + '/api/owner/admin',
 
     // A edição do matchdata fica em um site próprio; o botão da página do jogo leva para lá com as mesmas queries.
-    MATCHDATA_EDIT_URL: 'https://admin-archive.limaalef.com/matchdata/',
+    MATCHDATA_EDIT_URL: location.origin + '/admin.html',
 
     HOME_BROWSE_API_BASE: location.origin + '/api/owner/browse',
-    DIRECTORY_API_BASE: 'https://api-archive.limaalef.com/directory',   // /teams, /competitions, /commentary (KV)
+    DIRECTORY_API_BASE: location.origin + '/api/owner/catalog/directory',   // /teams, /competitions, /commentary (KV)
     BANNERS_API_BASE:  location.origin + '/api/owner/banners',
-    CATALOG_API_BASE:  'https://api-archive.limaalef.com',
+    CATALOG_API_BASE:  location.origin + '/api/owner/catalog',
     REQUEST_API_BASE:  location.origin + '/api/owner',
     PAYMENTS_API_BASE: location.origin + '/api/owner',
     GOOGLE_CLIENT_ID:  null, // fornecido pelo Worker durante o login
-    CHANGELOG_URL:     'https://api-archive.limaalef.com/changelog',
-    CONTEXT_API_URL:   'https://api.limaalef.com/archive/matches?', 
+    CHANGELOG_URL:     location.origin + '/api/owner/catalog/changelog',
+    CONTEXT_API_URL:   location.origin + '/api/owner/catalog/archive/matches?', 
     IMAGE_CONTENT_URL: 'https://img.limaalef.com/',
     DEFAULT_ITEMS_PER_PAGE: 52,
     currentSport: 'football',

@@ -1,0 +1,118 @@
+const base='/api/owner/catalog', admin='/api/owner/admin/catalog';
+const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+const err=(error,status=400)=>json({error},status);
+const safe=(v,n=300)=>String(v??'').replace(/[<>]/g,'').trim().slice(0,n);
+const norm=v=>safe(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const url=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&!/["'<>]/.test(v)?u.href:'';}catch{return '';}};
+const publicCols='id,game_id,station,origin,commentary,quality,audio,duration,file_size,bitrate,notes';
+const active='EXISTS (SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND s.active=1)';
+const rows=async(db,sql,args=[]) => (await db.prepare(sql).bind(...args).all()).results;
+const score=g=>({fullTime:{home:g.home_goals,away:g.away_goals}});
+function metadata(g){try{return JSON.parse(g.metadata)||{};}catch{return {};}}
+function source(s){return {id:s.id,station:{name:s.station,origem:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio};}
+function item(g,ss,selected){
+ const m=metadata(g),s=selected||ss[0]||{};
+ return {id:selected?s.id:g.id,game_id:g.id,sport:'football',utcDate:g.date,date:g.date,
+ home_team:{name:g.home,goals:g.home_goals,logo:m.home_logo||''},away_team:{name:g.away,goals:g.away_goals,logo:m.away_logo||''},
+ competition:{name:g.competition,phase:g.phase,logo:m.competition_logo||''},championship:{name:g.competition,phase:g.phase},score:score(g),
+ station:source(s).station,technical_details:{video_quality:s.quality,audio_format:s.audio,duration:s.duration,file_size:s.file_size,video_bitrate:s.bitrate},
+ additional_info:(s.notes||'').replace(/https?:\/\/\S+/gi,''),sources:ss.map(source),has_embed_video:false};
+}
+async function sources(db,ids,priv=false){
+ if(!ids.length)return [];
+ return rows(db,'SELECT '+(priv?'*':publicCols)+' FROM owner_catalog_sources WHERE game_id IN ('+ids.map(()=>'?').join(',')+')'+(priv?'':' AND active=1')+' ORDER BY id',ids);
+}
+async function listing(db,p,priv=false,history=false){
+ const page=Math.max(1,Math.min(10000,Number(p.get('page'))||1)),size=Math.max(1,Math.min(100,Number(p.get('max_items')||p.get('limit'))||52));
+ let where=priv?['1=1']:[active],a=[];
+ const q=safe(p.get('q')||p.get('search'),150);
+ if(q){where.push("(g.home||' '||g.away||' '||g.competition||' '||g.date||' '||g.id LIKE ? OR EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND (s.station LIKE ? OR s.id LIKE ?)))");a.push('%'+q+'%','%'+q+'%','%'+q+'%');}
+ if(p.get('team')){where.push('(g.home=? COLLATE NOCASE OR g.away=? COLLATE NOCASE)');a.push(p.get('team'),p.get('team'));}
+ if(p.get('competition')||p.get('championship')){where.push('g.competition=? COLLATE NOCASE');a.push(p.get('competition')||p.get('championship'));}
+ if(p.get('commentary')){where.push('EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND s.active=1 AND s.commentary LIKE ?)');a.push('%'+p.get('commentary')+'%');}
+ if(history){where.push("substr(g.date,6)=?");a.push(new Date().toISOString().slice(5,10));}
+ const clause=where.join(' AND '), total=(await db.prepare('SELECT count(*) AS n FROM owner_catalog_games g WHERE '+clause).bind(...a).first()).n;
+ const games=await rows(db,'SELECT g.* FROM owner_catalog_games g WHERE '+clause+' ORDER BY date DESC,id LIMIT ? OFFSET ?', [...a,size,(page-1)*size]);
+ const ss=await sources(db,games.map(g=>g.id),priv),group=new Map();
+ for(const s of ss){if(!group.has(s.game_id))group.set(s.game_id,[]);group.get(s.game_id).push(s);}
+ return {success:true,data:games.map(g=>priv?{...g,sources:group.get(g.id)||[]}:item(g,group.get(g.id)||[])),pagination:{current_page:page,total_pages:Math.max(1,Math.ceil(total/size)),items_per_page:size,total_items:total}};
+}
+async function get(db,id,priv=false){
+ const g=await db.prepare('SELECT * FROM owner_catalog_games WHERE id=? OR id=(SELECT game_id FROM owner_catalog_sources WHERE id=? '+(priv?'':'AND active=1')+')').bind(id,id).first();
+ if(!g)return null;
+ const ss=await sources(db,[g.id],priv);
+ if(!priv&&!ss.length)return null;
+ return {g,ss,selected:ss.find(x=>x.id===id)};
+}
+export async function catalogPublic(r,env,path,method){
+ if(!path.startsWith(base+'/'))return null;
+ if(method!=='GET')return err('Método não permitido',405);
+ const sub=path.slice(base.length),p=new URL(r.url).searchParams,db=env.DB;
+ if(sub==='/changelog')return json({success:true,data:[],pagination:{total_items:0,total_pages:1,current_page:1}});
+ if(sub.startsWith('/directory/')){
+  const kind=sub.split('/').pop(), queries={teams:"SELECT name,count(*) matches FROM (SELECT home name FROM owner_catalog_games g WHERE "+active+" UNION ALL SELECT away name FROM owner_catalog_games g WHERE "+active+") GROUP BY name",competitions:"SELECT competition name,count(*) matches FROM owner_catalog_games g WHERE "+active+" GROUP BY competition",commentary:"SELECT commentary name,count(DISTINCT game_id) matches FROM owner_catalog_sources WHERE active=1 GROUP BY commentary"};
+  if(!queries[kind])return err('Não encontrado',404);
+  return json({items:(await rows(db,queries[kind])).filter(x=>x.name).map(x=>({...x,sport:'football'}))});
+ }
+ if(sub==='/archive/matches'){
+  if(p.get('today_in_history'))return json({...await listing(db,p,false,true),filters:{search:new Date().toISOString().slice(0,10)}});
+  return json({success:true,data:{}});
+ }
+ const m=sub.match(/^\/v2\/(?:matches\/(football|all|multisport|carnaval)|(?:motorsport))\/?(?:([a-zA-Z0-9-]+)(\/detail)?)?\/?$/);
+ if(!m)return err('Não encontrado',404);
+ if(!['football','all'].includes(m[1]))return json({success:true,data:[],pagination:{total_items:0,total_pages:1,current_page:1}});
+ if(!m[2])return json(await listing(db,p));
+ const found=await get(db,m[2]);if(!found)return err('Jogo não encontrado',404);
+ if(m[3])return json({success:true,data:item(found.g,found.ss,found.selected || (found.ss.length===1?found.ss[0]:undefined))});
+ return json({success:true,data:item(found.g,found.ss,found.selected || (found.ss.length===1?found.ss[0]:undefined))});
+}
+async function enrich(db,g,id){
+ const u=new URL('https://api-archive.limaalef.com/v2/matches/football/'+(id?encodeURIComponent(id):''));
+ if(!id){u.searchParams.set('team',g.home);u.searchParams.set('max_items','100');u.searchParams.set('page','1');}
+ const res=await fetch(u,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
+ if(!res.ok)throw Error('API de informações indisponível.');
+ const raw=(await res.json()).data;
+ const items=Array.isArray(raw)?raw:raw?[raw]:[];
+ const matches=items.filter(x=>String(x.utcDate||x.date||'').slice(0,10)===g.date&&norm(x.home_team?.name)===norm(g.home)&&norm(x.away_team?.name)===norm(g.away)
+ &&(g.home_goals==null||Number(x.home_team?.goals??x.score?.fullTime?.home)===g.home_goals)&&(g.away_goals==null||Number(x.away_team?.goals??x.score?.fullTime?.away)===g.away_goals));
+ if(!matches.length)throw Error('Nenhuma correspondência exata encontrada. Informe o ID externo, se conhecido.');
+ const signatures=new Set(matches.map(x=>JSON.stringify([x.home_team?.logo,x.away_team?.logo,x.competition?.logo])));
+ if(signatures.size>1)throw Error('Correspondências ambíguas. Informe o ID externo.');
+ const logo=v=>url(v)||(/^[a-zA-Z0-9_./%-]+$/.test(String(v||''))&&v&&!String(v).includes('..')?'https://img.limaalef.com/'+String(v).replace(/^\//,''):'');
+ const x=matches[0],m={external_id:safe(x.id,100),home_logo:logo(x.home_team?.logo),away_logo:logo(x.away_team?.logo),competition_logo:logo(x.competition?.logo)};
+ await db.prepare('UPDATE owner_catalog_games SET metadata=? WHERE id=?').bind(JSON.stringify(m),g.id).run();
+ return m;
+}
+export async function catalogAdmin(r,env,path,method){
+ if(path!==admin&&!path.startsWith(admin+'/'))return null;
+ const db=env.DB,p=new URL(r.url).searchParams;
+ if(path===admin&&method==='GET')return json(await listing(db,p,true));
+ const m=path.slice(admin.length).match(/^\/([a-zA-Z0-9-]+)(?:\/(sources|enrich))?$/);
+ if(!m)return err('Não encontrado',404);
+ const f=await get(db,m[1],true);if(!f)return err('Jogo não encontrado',404);
+ if(method==='GET'&&!m[2])return json({game:f.g,sources:f.ss});
+ if(method==='POST'&&m[2]==='enrich'){try{const x=await r.json();return json({metadata:await enrich(db,f.g,safe(x.external_id,100))});}catch(e){return err(e.message,422);}}
+ if(method==='POST'&&m[2]==='sources'){
+  const x=await r.json(),old=f.ss.find(s=>s.id===x.id);
+  if(x.id&&!old)return err('Fonte inválida');
+  const id=old?.id||'src-'+crypto.randomUUID(),link=safe(x.private_url,2000);
+  if(link&&!url(link))return err('Informe um link HTTPS válido.');
+  if(!safe(x.station))return err('Informe a emissora ou fonte.');
+  const bytes=x.file_size===''||x.file_size==null?null:Number(x.file_size);
+  if(bytes!==null&&(!Number.isSafeInteger(bytes)||bytes<0))return err('Tamanho inválido.');
+  await db.prepare('INSERT INTO owner_catalog_sources(id,game_id,station,origin,commentary,quality,audio,duration,file_size,bitrate,notes,storage,active,private_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET station=excluded.station,origin=excluded.origin,commentary=excluded.commentary,quality=excluded.quality,audio=excluded.audio,duration=excluded.duration,file_size=excluded.file_size,bitrate=excluded.bitrate,notes=excluded.notes,storage=excluded.storage,active=excluded.active,private_url=excluded.private_url').bind(id,f.g.id,safe(x.station),safe(x.origin),safe(x.commentary),safe(x.quality),safe(x.audio),safe(x.duration),bytes,safe(x.bitrate),safe(x.notes,1000),safe(x.storage),x.active===true?1:0,link).run();
+  return json({ok:true,id});
+ }
+ return err('Método não permitido',405);
+}
+export async function catalogOrderItems(env,items){
+ const out=[];
+ for(const i of items){
+  const f=await get(env.DB,i.id);
+  if(!f||i.sport!=='football'||(!f.selected&&f.ss.length!==1))throw Error('Selecione uma fonte disponível do nosso acervo.');
+  const s=f.selected||f.ss[0],g=f.g;
+  const priv=await env.DB.prepare('SELECT private_url FROM owner_catalog_sources WHERE id=? AND active=1').bind(s.id).first();
+  out.push({...i,id:s.id,label:g.home+' '+(g.home_goals??'')+' × '+(g.away_goals??'')+' '+g.away,date:g.date,meta:[g.competition,g.phase,s.station].filter(Boolean).join(' · '),station:s.station,link:priv?.private_url?{url:priv.private_url,disabled:true,expiresAt:null}:null});
+ }
+ return out;
+}

@@ -117,7 +117,7 @@ const TodayInHistory = {
 
         const image = Utils.firstImage(item.image);
         return `
-        <div class="tih-card${image ? ' has-media' : ''}" onclick="TodayModal.show(${id}, 'football')">
+        <div class="tih-card${image ? ' has-media' : ''}" onclick="TodayModal.show('${Utils.escapeHtml(id)}', 'football')">
             ${image ? `<span class="tih-card-media" data-src="${Utils.escapeHtml(image)}" aria-hidden="true"></span>` : ''}
             <div class="tih-card-top">
                 <span class="tih-card-year">${year}</span>
@@ -404,3 +404,5 @@ window.addEventListener('DOMContentLoaded', async () => {
     HomeBrowse.load().then(() => { ClubsBrowser._updateNav(); CommentorBrowser._updateNav(); watchScrollEdges(); });
     watchScrollEdges();
 });
+async function loadOwnRecent(){const el=document.getElementById('ownRecent');if(!el)return;try{const u=new URL(CONFIG.API_URLS.football);u.searchParams.set('max_items','6');const d=await APIService._fetchJson(u);el.replaceChildren(...d.data.map(g=>CardManager.create(g)));if(!d.data.length)el.textContent='Nenhum jogo disponível.';}catch{el.textContent='Não foi possível carregar os jogos.';}}
+document.addEventListener('DOMContentLoaded',loadOwnRecent);

@@ -1,3 +1,4 @@
+import { catalogPublic, catalogAdmin, catalogOrderItems } from './catalog.mjs';
 // Independent administration API; no requests to the original archive.
 const PREFIX = '/api/owner';
 const TTL = 8 * 60 * 60;
@@ -184,7 +185,7 @@ async function publicOrders(r,env,path,method){
  const s=await siteSession(r,env);if(!s)return error('Faça login para continuar.',401);
  const db=env.DB;
  if(path===PREFIX+'/orders'&&method==='POST'){
-  let o;try{o=buildOrder(await body(r),s);}catch(e){return error(e.message,400);}
+  let o;try{o=buildOrder(await body(r),s);o.items=await catalogOrderItems(env,o.items);}catch(e){return error(e.message,400);}
   await db.batch([db.prepare('INSERT INTO owner_orders(id,data) VALUES(?,?)').bind(o.id,JSON.stringify(o)),db.prepare('INSERT INTO owner_order_identity(order_id,google_sub,created_at) VALUES(?,?,?)').bind(o.id,s.sub,now())]);
   return json({orderId:o.id,linksAvailable:false},201);
  }
@@ -862,6 +863,7 @@ export default {async fetch(request,env){
     const siteAuthResponse=await siteAuth(request,env,path,method);if(siteAuthResponse)return siteAuthResponse;
     const delivery=await downloadRequest(request,env,path,method);if(delivery)return delivery;
     const ordersResponse=await publicOrders(request,env,path,method);if(ordersResponse)return ordersResponse;
+    const catalog=await catalogPublic(request,env,path,method);if(catalog)return catalog;
     const publicContent=await contentRoutes(request,env,path,method,false);
     if(publicContent)return publicContent;
     if(path===PREFIX+'/auth-health' && method==='GET'){
@@ -907,6 +909,7 @@ export default {async fetch(request,env){
     }
     const session=await currentSession(request,env);
     if(!session)return error('Faça login para continuar.',401);
+    const catalogSettings=await catalogAdmin(request,env,path,method);if(catalogSettings)return catalogSettings;
     const logsResponse=await adminDownloads(request,env,path,method);if(logsResponse)return logsResponse;
     const settingsResponse=await adminSettings(request,env,path,method,session);if(settingsResponse)return settingsResponse;
     const adminOrderResponse=await adminOrders(request,env,path,method);if(adminOrderResponse)return adminOrderResponse;
