@@ -51,7 +51,7 @@ export async function manualRoutes(r,env,path,method,readBody,createSession){
  let data;try{data=await readBody(r);}catch{return fail('Solicitação inválida.');}
  const email=typeof data?.email==='string'?data.email.trim().toLowerCase():'', password=data?.password, name=typeof data?.name==='string'?data.name.trim():'';
  if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||typeof password!=='string'||password.length<1||enc.encode(password).length>512)return fail('Informe um e-mail e uma senha válidos.');
- if(action==='signup'&&(password.length<15||password.length>128||password!==data.confirm||!name||name.length>120))return fail('Informe seu nome e confirme uma senha de 15 a 128 caracteres.');
+ if(action==='signup'&&(password.length<8||password.length>128||password!==data.confirm||!name||name.length>120))return fail('Informe seu nome e confirme uma senha de 8 a 128 caracteres.');
  const db=env.DB,ip=r.headers.get('CF-Connecting-IP')||'unknown';
  const ipKey=hex(await keyed(env,'rate:ip:'+ip)),emailKey=hex(await keyed(env,'rate:email:'+email));
  if(!await limit(db,ipKey,30))return fail('Muitas tentativas. Aguarde alguns minutos.',429);

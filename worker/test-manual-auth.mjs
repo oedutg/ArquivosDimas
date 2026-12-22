@@ -11,11 +11,11 @@ const origin='https://arquivosdimas.ribeiroarthurdimas.workers.dev',env={DB,GOOG
 let resultMode='ok';
 globalThis.fetch=async(url,opt)=>{assert.equal(url,'https://challenges.cloudflare.com/turnstile/v0/siteverify');assert.equal(opt.body.get('secret'),'fake');assert.ok(opt.body.get('idempotency_key'));assert.equal(opt.body.has('remoteip'),false);const token=opt.body.get('response');if(resultMode==='config')return Response.json({success:false,'error-codes':['invalid-input-secret']});if(resultMode==='network')throw Error('network');return Response.json({success:resultMode!=='failed',hostname:resultMode==='host'?'evil.example':new URL(origin).hostname,action:token.startsWith('s')?'signup':'login'});};
 const req=(path,method='GET',data,cookie='',source=origin)=>worker.fetch(new Request(origin+'/api/owner'+path,{method,headers:{Origin:source,Cookie:cookie,'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.12'},...(data===undefined?{}:{body:JSON.stringify(data)})}),env);
-const pass='Long passphrase for tests only',email='admin@example.com';
+const pass='Test8!xy',email='admin@example.com';
 const signup={name:'User',email,password:pass,confirm:pass,captcha:'s-1'};
 assert.equal((await (await req('/site/providers')).json()).manual,true);
 assert.equal((await req('/site/password/signup','POST',{...signup,captcha:'s-bad'},'','https://evil.example')).status,403);
-assert.equal((await req('/site/password/signup','POST',{...signup,password:'123',confirm:'123'})).status,400);
+assert.equal((await req('/site/password/signup','POST',{...signup,password:'1234567',confirm:'1234567'})).status,400);
 resultMode='failed';assert.equal((await req('/site/password/signup','POST',signup)).status,403);
 resultMode='config';const configError=await req('/site/password/signup','POST',signup);assert.equal(configError.status,503);assert.match((await configError.json()).error,/configuração/);
 resultMode='network';assert.equal((await req('/site/password/signup','POST',signup)).status,503);

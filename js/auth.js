@@ -25,8 +25,8 @@ const Auth = (() => {
     form=document.createElement('form');form.style.cssText='display:grid;gap:12px;padding:14px;background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.25);border-radius:13px;box-sizing:border-box;width:100%;min-width:0';wrap.append(form);
     const h=document.createElement('strong');h.textContent=mode==='signup'?'Criar conta':'Entrar na sua conta';form.append(h);
     if(mode==='signup')labelField('Nome','name','text','name');
-    labelField('E-mail','email','email','email');labelField('Senha','password','password',mode==='signup'?'new-password':'current-password',mode==='signup'?15:0);
-    if(mode==='signup'){labelField('Confirmar senha','confirm','password','new-password',15);const tip=document.createElement('small');tip.style.opacity='.72';tip.textContent='Use pelo menos 15 caracteres. Guarde sua senha: a recuperação por e-mail ainda não está disponível.';form.append(tip);}
+    labelField('E-mail','email','email','email');labelField('Senha','password','password',mode==='signup'?'new-password':'current-password',mode==='signup'?8:0);
+    if(mode==='signup'){labelField('Confirmar senha','confirm','password','new-password',8);const tip=document.createElement('small');tip.style.opacity='.72';tip.textContent='Use pelo menos 8 caracteres. Guarde sua senha: a recuperação por e-mail ainda não está disponível.';form.append(tip);}
     const host=document.createElement('div');host.style.cssText='display:flex;justify-content:center;min-width:0;width:100%;overflow:visible';form.append(host);
     const status=document.createElement('div');status.setAttribute('role','status');status.style.cssText='font-size:.8rem;line-height:1.35;color:#ff9999';form.append(status);
     const submit=document.createElement('button');submit.type='submit';submit.className='om-oauth-btn om-google';submit.style.cssText='width:100%;min-height:44px;justify-content:center;margin:0';submit.textContent=mode==='signup'?'Criar conta':'Entrar';submit.disabled=true;form.append(submit);
