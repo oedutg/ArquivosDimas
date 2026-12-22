@@ -152,7 +152,7 @@ const Utils = {
     // → "matches_imagens/vitoria-da-conquista.svg"). Mantém a extensão e URLs absolutas.
     normalizeLogoUrl(value) {
         const src = String(value ?? '').trim();
-        if (!src || /^(https?:)?\/\//.test(src)) return src;
+        if (!src || /^(https?:)?\/\//.test(src) || /^\/(teams_logos|competition_logos|channel_logos|people_icon)\//.test(src)) return src;
         const i = src.lastIndexOf('/');
         const folder = (i < 0 ? '' : src.slice(0, i + 1));
         const file = src.slice(i + 1);

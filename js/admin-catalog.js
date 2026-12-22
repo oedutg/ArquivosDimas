@@ -1,12 +1,13 @@
 const AdminCatalog=(()=>{
  const base='/api/owner/admin/catalog', $=id=>document.getElementById(id), esc=v=>Utils.escapeHtml(String(v??''));
  let page=1,total=1,game=null;
+ const kickoff=g=>{try{const m=JSON.parse(g.metadata);return m.kickoff_excel||m.kickoff_api||g.date}catch{return g.date}};
  async function api(path='',options={}){const r=await admFetch(base+path,options),d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível carregar o acervo.');return d;}
  function message(s){$('cat-message').textContent=s;}
  async function load(p=1){
   page=p;game=null;$('cat-editor').hidden=true;$('cat-list').hidden=false;message('Carregando…');
   try{const q=new URLSearchParams({page,max_items:20,q:$('cat-search').value}),d=await api('?'+q);total=d.pagination.total_pages;
-   $('cat-results').innerHTML=d.data.map(g=>'<button type="button" class="action-btn btn-ghost" style="display:block;width:100%;text-align:left;white-space:normal;padding:15px;margin-bottom:8px" data-game="'+esc(g.id)+'"><strong>'+esc(g.home)+' '+esc(g.home_goals)+' × '+esc(g.away_goals)+' '+esc(g.away)+'</strong><br>'+esc(Utils.formatMatchDate(g.date))+' · '+esc(g.competition)+'<br>'+g.sources.filter(s=>s.active).length+' disponíveis / '+g.sources.length+' fontes</button>').join('')||'Nenhum jogo encontrado.';
+   $('cat-results').innerHTML=d.data.map(g=>'<button type="button" class="action-btn btn-ghost" style="display:block;width:100%;text-align:left;white-space:normal;padding:15px;margin-bottom:8px" data-game="'+esc(g.id)+'"><strong>'+esc(g.home)+' '+esc(g.home_goals)+' × '+esc(g.away_goals)+' '+esc(g.away)+'</strong><br>'+esc(Utils.formatMatchDate(kickoff(g)))+' · '+esc(g.competition)+'<br>'+g.sources.filter(s=>s.active).length+' disponíveis / '+g.sources.length+' fontes</button>').join('')||'Nenhum jogo encontrado.';
    $('cat-results').querySelectorAll('[data-game]').forEach(b=>b.onclick=()=>open(b.dataset.game));
    $('cat-prev').disabled=page<=1;$('cat-next').disabled=page>=total;
    message(d.pagination.total_items+' jogos · Página '+page+' de '+total);
@@ -16,7 +17,7 @@ const AdminCatalog=(()=>{
   message('Carregando jogo…');
   try{const d=await api('/'+encodeURIComponent(id));game=d.game;$('cat-list').hidden=true;$('cat-editor').hidden=false;
    $('cat-title').textContent=game.home+' '+(game.home_goals??'')+' × '+(game.away_goals??'')+' '+game.away;
-   $('cat-subtitle').textContent=Utils.formatMatchDate(game.date)+' · '+game.competition+' · '+game.phase;
+   $('cat-subtitle').textContent=Utils.formatMatchDate(kickoff(game))+' · '+game.competition+' · '+game.phase;
    let meta={};try{meta=JSON.parse(game.metadata)}catch{}
    $('cat-external').value=meta.external_id||'';message(meta.external_id?'Informações cruzadas com a API.':'Jogo próprio · informações da planilha.');
    $('cat-sources').innerHTML='';

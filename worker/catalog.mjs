@@ -12,14 +12,14 @@ function metadata(g){try{return JSON.parse(g.metadata)||{};}catch{return {};}}
 const localTeams=Object.fromEntries(['brasil','argentina','espanha','atletico-mg','athletico','bahia','botafogo','chapecoense','corinthians','coritiba','cruzeiro','flamengo','fluminense','gremio','internacional','mirassol','palmeiras','red_bull_bragantino','remo','santos','são_paulo','vasco','vitoria'].map(n=>[norm(n),'/teams_logos/'+encodeURIComponent(n)+'.svg']));
 localTeams.rbbragantino=localTeams.redbullbragantino;
 const teamLogo=name=>localTeams[norm(name)]||'';
-function source(s){return {id:s.id,available:!!s.active,station:{name:s.station,origem:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio};}
-function item(g,ss,selected){
- const m=metadata(g),s=selected||ss.find(s=>s.active)||ss[0]||{};
- return {id:selected?s.id:g.id,game_id:g.id,sport:'football',available:selected?!!selected.active:ss.some(s=>s.active),utcDate:g.date,date:g.date,
- home_team:{name:g.home,goals:g.home_goals,logo:m.home_logo||teamLogo(g.home)},away_team:{name:g.away,goals:g.away_goals,logo:m.away_logo||teamLogo(g.away)},
- competition:{name:g.competition,phase:g.phase,logo:m.competition_logo||''},championship:{name:g.competition,phase:g.phase},score:score(g),
- station:source(s).station,technical_details:{video_quality:s.quality,audio_format:s.audio,duration:s.duration,file_size:s.file_size,video_bitrate:s.bitrate},
- additional_info:(s.notes||'').replace(/https?:\/\/\S+/gi,''),sources:ss.map(source),has_embed_video:false};
+function source(s,m={}){return {id:s.id,available:!!s.active,station:{name:s.station,logo:m.station_logos?.[norm(s.station)+(norm(s.station)==='sportv'&&/4k/i.test(s.quality||'')?'4k':'')]||m.station_logos?.[norm(s.station)]||'',origem:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio};}
+function item(g,ss,selected,detail=false){
+ const m=metadata(g),s=selected||ss.find(s=>s.active)||ss[0]||{}, info=detail?(m.details||{}):{};
+ return {...info,id:selected?s.id:g.id,game_id:g.id,sport:'football',available:selected?!!selected.active:ss.some(s=>s.active),utcDate:m.kickoff_excel||m.kickoff_api||g.date,date:g.date,
+ home_team:{...(info.home_team||{}),name:g.home,goals:g.home_goals,logo:m.home_logo||teamLogo(g.home)},away_team:{...(info.away_team||{}),name:g.away,goals:g.away_goals,logo:m.away_logo||teamLogo(g.away)},
+ competition:{name:g.competition,phase:g.phase,logo:m.competition_logo||''},championship:{name:g.competition,phase:g.phase},score:{...(info.score||{}),...score(g)},
+ station:source(s,m).station,technical_details:{video_quality:s.quality,audio_format:s.audio,duration:s.duration,file_size:s.file_size,video_bitrate:s.bitrate},
+ additional_info:(s.notes||'').replace(/https?:\/\/\S+/gi,''),sources:ss.map(x=>source(x,m)),has_embed_video:false};
 }
 async function sources(db,ids,priv=false){
  if(!ids.length)return [];
@@ -36,7 +36,7 @@ async function listing(db,p,priv=false,history=false){
  if(history){where.push("substr(g.date,6)=?");a.push(new Date().toISOString().slice(5,10));}
  const clause=where.join(' AND '), total=(await db.prepare('SELECT count(*) AS n FROM owner_catalog_games g WHERE '+clause).bind(...a).first()).n;
  const stats=await db.prepare("SELECT count(*) AS total_files,coalesce(sum(s.file_size),0) AS total_size,coalesce(sum(CASE WHEN s.duration GLOB '*:*:??' THEN cast(substr(s.duration,1,instr(s.duration,':')-1) AS INTEGER)*3600+cast(substr(s.duration,-5,2) AS INTEGER)*60+cast(substr(s.duration,-2) AS INTEGER) ELSE 0 END),0) AS total_duration FROM owner_catalog_sources s JOIN owner_catalog_games g ON g.id=s.game_id WHERE "+clause).bind(...a).first();
- const games=await rows(db,'SELECT g.* FROM owner_catalog_games g WHERE '+clause+' ORDER BY date DESC,id LIMIT ? OFFSET ?', [...a,size,(page-1)*size]);
+ const games=await rows(db,'SELECT g.id,g.date,g.home,g.away,g.competition,g.phase,g.home_goals,g.away_goals,json_remove(g.metadata,\'$.details\') AS metadata FROM owner_catalog_games g WHERE '+clause+' ORDER BY date DESC,id LIMIT ? OFFSET ?', [...a,size,(page-1)*size]);
  const ss=await sources(db,games.map(g=>g.id),priv),group=new Map();
  for(const s of ss){if(!group.has(s.game_id))group.set(s.game_id,[]);group.get(s.game_id).push(s);}
  return {success:true,...stats,data:games.map(g=>priv?{...g,sources:group.get(g.id)||[]}:item(g,group.get(g.id)||[])),pagination:{current_page:page,total_pages:Math.max(1,Math.ceil(total/size)),items_per_page:size,total_items:total}};
@@ -54,7 +54,7 @@ export async function catalogPublic(r,env,path,method){
  const sub=path.slice(base.length),p=new URL(r.url).searchParams,db=env.DB;
  if(sub==='/changelog')return json({success:true,data:[],pagination:{total_items:0,total_pages:1,current_page:1}});
  if(sub.startsWith('/directory/')){
-  const kind=sub.split('/').pop(), queries={teams:"SELECT name,count(*) matches FROM (SELECT home name FROM owner_catalog_games g WHERE 1=1 UNION ALL SELECT away name FROM owner_catalog_games g WHERE 1=1) GROUP BY name",competitions:"SELECT competition name,count(*) matches FROM owner_catalog_games g WHERE 1=1 GROUP BY competition",commentary:"SELECT commentary name,count(DISTINCT game_id) matches FROM owner_catalog_sources GROUP BY commentary"};
+  const kind=sub.split('/').pop(), queries={teams:"SELECT name,count(*) matches,max(image) image FROM (SELECT home name,json_extract(metadata,'$.home_logo') image FROM owner_catalog_games g UNION ALL SELECT away name,json_extract(metadata,'$.away_logo') image FROM owner_catalog_games g) GROUP BY name",competitions:"SELECT competition name,count(*) matches,max(json_extract(metadata,'$.competition_logo')) image FROM owner_catalog_games g GROUP BY competition",commentary:"SELECT commentary name,count(DISTINCT game_id) matches FROM owner_catalog_sources GROUP BY commentary"};
   if(!queries[kind])return err('Não encontrado',404);
   return json({items:(await rows(db,queries[kind])).filter(x=>x.name).map(x=>({...x,sport:'football'}))});
  }
@@ -67,8 +67,8 @@ export async function catalogPublic(r,env,path,method){
  if(!['football','all'].includes(m[1]))return json({success:true,data:[],pagination:{total_items:0,total_pages:1,current_page:1}});
  if(!m[2])return json(await listing(db,p));
  const found=await get(db,m[2]);if(!found)return err('Jogo não encontrado',404);
- if(m[3])return json({success:true,data:item(found.g,found.ss,found.selected || (found.ss.length===1?found.ss[0]:undefined))});
- return json({success:true,data:item(found.g,found.ss,found.selected || (found.ss.length===1?found.ss[0]:undefined))});
+ if(m[3])return json({success:true,data:item(found.g,found.ss,found.selected || (found.ss.length===1?found.ss[0]:undefined),true)});
+ return json({success:true,data:item(found.g,found.ss,found.selected || (found.ss.length===1?found.ss[0]:undefined),true)});
 }
 async function enrich(db,g,id){
  const u=new URL('https://api-archive.limaalef.com/v2/matches/football/'+(id?encodeURIComponent(id):''));
@@ -82,8 +82,8 @@ async function enrich(db,g,id){
  if(!matches.length)throw Error('Nenhuma correspondência exata encontrada. Informe o ID externo, se conhecido.');
  const signatures=new Set(matches.map(x=>JSON.stringify([x.home_team?.logo,x.away_team?.logo,x.competition?.logo])));
  if(signatures.size>1)throw Error('Correspondências ambíguas. Informe o ID externo.');
- const logo=v=>url(v)||(/^[a-zA-Z0-9_./%-]+$/.test(String(v||''))&&v&&!String(v).includes('..')?'https://img.limaalef.com/'+String(v).replace(/^\//,''):'');
- const x=matches[0],m={external_id:safe(x.id,100),home_logo:logo(x.home_team?.logo),away_logo:logo(x.away_team?.logo),competition_logo:logo(x.competition?.logo)};
+ const logo=v=>url(v)||(/^(?:teams_logos|competition_logos|channel_logos)\/[\p{L}\d_ .+%()\/-]+\.(?:svg|png|webp|jpg)$/iu.test(String(v||''))&&!String(v).includes('..')?'/'+String(v).split('/').map(encodeURIComponent).join('/'):'');
+ const x=matches[0],previous=metadata(g),m={...previous,external_id:safe(x.sources?.[0]?.id||x.id,100),home_logo:logo(x.home_team?.logo)||previous.home_logo||'',away_logo:logo(x.away_team?.logo)||previous.away_logo||'',competition_logo:logo(x.competition?.logo)||previous.competition_logo||''};
  await db.prepare('UPDATE owner_catalog_games SET metadata=? WHERE id=?').bind(JSON.stringify(m),g.id).run();
  return m;
 }
@@ -116,7 +116,7 @@ export async function catalogOrderItems(env,items){
   if(!f||i.sport!=='football'||(!f.selected&&f.ss.length!==1)||!(f.selected||f.ss[0])?.active)throw Error('Selecione uma fonte disponível do nosso acervo.');
   const s=f.selected||f.ss[0],g=f.g;
   const priv=await env.DB.prepare('SELECT private_url FROM owner_catalog_sources WHERE id=? AND active=1').bind(s.id).first();
-  out.push({...i,id:s.id,label:g.home+' '+(g.home_goals??'')+' × '+(g.away_goals??'')+' '+g.away,date:g.date,meta:[g.competition,g.phase,s.station].filter(Boolean).join(' · '),station:s.station,link:priv?.private_url?{url:priv.private_url,disabled:true,expiresAt:null}:null});
+  out.push({...i,id:s.id,label:g.home+' '+(g.home_goals??'')+' × '+(g.away_goals??'')+' '+g.away,date:metadata(g).kickoff_excel||metadata(g).kickoff_api||g.date,meta:[g.competition,g.phase,s.station].filter(Boolean).join(' · '),station:s.station,link:priv?.private_url?{url:priv.private_url,disabled:true,expiresAt:null}:null});
  }
  return out;
 }
