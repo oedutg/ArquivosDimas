@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import worker from './owner.mjs';
+const origin='https://limaalef-github-io.ribeiroarthurdimas.workers.dev';
+const env={DB:{},GOOGLE_CLIENT_ID:'test-client',ADMIN_EMAILS:'admin@example.com'};
+const req=(path,opts={})=>worker.fetch(new Request(origin+path,opts),env);
+assert.equal((await req('/api/owner/events')).status,401);
+assert.equal((await req('/api/owner/events',{method:'POST',body:'{}'})).status,403);
+assert.equal((await req('/api/owner/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({credential:'fake'})})).status,401);
+const config=await req('/api/owner/config');assert.equal(config.status,200);
+assert.match(config.headers.get('set-cookie'),/HttpOnly; SameSite=Strict/);
+const data=await config.json();assert.equal(data.clientId,'test-client');assert.match(data.nonce,/^[0-9a-f]{64}$/);
+assert.equal((await worker.fetch(new Request(origin+'/api/owner/config'),{})).status,503);
+assert.equal((await req('/')).status,404);
+assert.equal((await worker.fetch(new Request(origin+'/'),{ASSETS:{fetch:()=>new Response('asset')}})).status,200);
+console.log('8 checks passed.');
