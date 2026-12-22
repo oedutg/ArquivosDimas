@@ -94,7 +94,7 @@ function showDashboard() {
     loadOrders();
 }
 
-if (session.restore()) showDashboard();
+if (session.restore()) showDashboard(); else void session.login({ onSuccess: showDashboard });
 
 // ── Carregar pedidos ──────────────────────────────────────────
 let _orders = null;   // cache para re-render ao trocar de idioma
@@ -267,3 +267,4 @@ function esc(s) {
 
 </body>
 </html>
+

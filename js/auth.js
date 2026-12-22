@@ -3,6 +3,7 @@ const Auth = (() => {
  const base=location.origin+'/api/owner';
  const storageKey='sa_site_profile_v1';
  let user=null,expiresAt=0,checking=false,initialized=false;
+ const preparing=new WeakSet();
  try{localStorage.removeItem('rq_token');localStorage.removeItem('rq_user');localStorage.removeItem('adm_token');localStorage.removeItem('adm_user');}catch{}
  const notify=message=>typeof Utils!=='undefined'&&Utils.showNotification?Utils.showNotification(message,'error'):console.warn(message);
  const changed=()=>document.dispatchEvent(new Event('authchange'));
@@ -38,19 +39,21 @@ const Auth = (() => {
    const fail=onError||notify;
    const button=['om-login-google','rq-login-google','rd-login-google'].map(id=>document.getElementById(id)).find(el=>el&&el.getClientRects().length);
    if(!button){fail('Botão de login indisponível. Atualize a página.');return;}
+   if(preparing.has(button))return;preparing.add(button);
    button.disabled=true;
    try{
-    const cfg=await request('/site/config');await googleReady();
+    const [cfg]=await Promise.all([request('/site/config'),googleReady()]);
+    if(!button.isConnected){preparing.delete(button);return;}
     let host=button.parentElement.querySelector('.site-google-button');
     if(!host){host=document.createElement('div');host.className='site-google-button';host.style.cssText='display:flex;justify-content:center;max-width:100%';button.after(host);}
     host.replaceChildren();
     google.accounts.id.initialize({client_id:cfg.clientId,nonce:cfg.nonce,auto_select:false,callback:async response=>{
      try{const data=await request('/site/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:response.credential,nonce:cfg.nonce})});save(data);initialized=true;changed();onSuccess?.(user,data);}
-     catch(e){host.remove();button.hidden=false;button.style.display='';button.disabled=false;fail(e.message);}
+     catch(e){host.remove();button.hidden=false;button.style.display='';button.disabled=false;preparing.delete(button);fail(e.message);if(button.isConnected)void site.login({onSuccess,onError});}
     }});
-    google.accounts.id.renderButton(host,{theme:'outline',size:'large',text:'signin_with'});
+    google.accounts.id.renderButton(host,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',locale:document.documentElement.lang||'pt-BR'});
     button.hidden=true;button.style.display='none';
-   }catch(e){button.disabled=false;fail(e.message);}
+   }catch(e){preparing.delete(button);button.disabled=false;fail(e.message);}
   },
   async logout(onDone){
    try{await request('/site/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});clear();changed();onDone?.();}
@@ -68,3 +71,4 @@ const Auth = (() => {
  // A edição de partidas continua no serviço externo; não reaproveita a sessão pública.
  return {site,adminSession:()=>null};
 })();
+

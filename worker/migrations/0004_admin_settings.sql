@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS owner_admin_settings (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS owner_user_pricing (email TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS owner_admin_profiles (email TEXT PRIMARY KEY, name TEXT NOT NULL, picture TEXT NOT NULL DEFAULT '');

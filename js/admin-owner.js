@@ -12,19 +12,19 @@ const OwnerAdmin=(()=>{
  const googleReady=()=>new Promise((resolve,reject)=>{if(window.google?.accounts?.id)return resolve();const script=Array.from(document.scripts).find(s=>s.src.includes('accounts.google.com/gsi/client'));const timer=setTimeout(()=>reject(new Error('O login do Google não carregou. Atualize a página.')),12000);script?.addEventListener('load',()=>{clearTimeout(timer);resolve();},{once:true});script?.addEventListener('error',()=>{clearTimeout(timer);reject(new Error('O login do Google não carregou.'));},{once:true});});
  const session={
   get user(){return user;},
-  async restore(){try{const d=await request('/session');user={email:d.email,name:d.email};return true;}catch{return false;}},
+  async restore(){try{const d=await request('/session');user={email:d.email,name:d.name||d.email,picture:d.picture||''};return true;}catch{return false;}},
   async login({onSuccess}={}){
    if(started)return;started=true;
    try{
-    const config=await request('/config');await googleReady();
-    const button=document.getElementById('adm-login-google');let host=document.getElementById('owner-google-button');if(!host){host=document.createElement('div');host.id='owner-google-button';host.style.display='flex';host.style.justifyContent='center';button.insertAdjacentElement('afterend',host);}
+    const button=document.getElementById('adm-login-google');button.disabled=true;const [config]=await Promise.all([request('/config'),googleReady()]);
+    let host=document.getElementById('owner-google-button');if(!host){host=document.createElement('div');host.id='owner-google-button';host.style.display='flex';host.style.justifyContent='center';button.insertAdjacentElement('afterend',host);}
     button.hidden=true;button.style.display='none';host.replaceChildren();
     google.accounts.id.initialize({client_id:config.clientId,nonce:config.nonce,auto_select:false,callback:async response=>{
-     try{const d=await request('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:response.credential,nonce:config.nonce})});user={email:d.email,name:d.name||d.email};message('');onSuccess?.(user);}
+     try{const d=await request('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:response.credential,nonce:config.nonce})});user={email:d.email,name:d.name||d.email,picture:d.picture||''};message('');onSuccess?.(user);}
      catch(e){message(e.message+' Tente novamente.');started=false;await session.login({onSuccess});}
     }});
-    google.accounts.id.renderButton(host,{theme:'outline',size:'large',text:'signin_with',locale:'pt-BR'});
-   }catch(e){started=false;message(e.message);}
+    google.accounts.id.renderButton(host,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',locale:'pt-BR'});
+   }catch(e){started=false;const button=document.getElementById('adm-login-google');button.hidden=false;button.style.display='';button.disabled=false;message(e.message);}
   },
   async logout(onDone){try{await request('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});user=null;onDone?.();location.reload();}catch(e){message(e.message);}},
   async fetch(url,options={}){
@@ -38,3 +38,4 @@ const OwnerAdmin=(()=>{
  };
  return session;
 })();
+

@@ -122,7 +122,7 @@ async function showContent() {
         if (_payState.expiresAt) startCountdown(_payState.expiresAt);
     }
 }
-if (session.restore()) showContent();
+if (session.restore()) showContent(); else void session.login({ onSuccess: showContent });
 
 // ── Carregar pedido ────────────────────────────────────────────────────────
 async function loadOrder() {
@@ -764,3 +764,4 @@ function esc(s) {
     </script>
 </body>
 </html>
+

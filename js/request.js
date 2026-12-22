@@ -353,6 +353,7 @@ const RequestModule = (() => {
 
         document.getElementById('om-login-google')
             .addEventListener('click', () => _loginGoogle());
+        void _loginGoogle();
     }
 
     // ══════════════════════════════════════════════════════════
@@ -730,3 +731,4 @@ if (document.readyState === 'loading') {
 } else {
     RequestModule.init();
 }
+

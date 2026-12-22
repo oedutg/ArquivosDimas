@@ -5,6 +5,7 @@ import worker from './owner.mjs';
 const sql=new DatabaseSync(':memory:');
 sql.exec('CREATE TABLE owner_sessions(token_hash TEXT PRIMARY KEY,email TEXT,expires_at INTEGER);CREATE TABLE owner_login_challenges(nonce_hash TEXT PRIMARY KEY,expires_at INTEGER);CREATE TABLE owner_orders(id TEXT PRIMARY KEY,data TEXT);');
 sql.exec(readFileSync(new URL('./migrations/0003_site_orders.sql',import.meta.url),'utf8'));
+sql.exec(readFileSync(new URL('./migrations/0004_admin_settings.sql',import.meta.url),'utf8'));
 const DB={prepare(q){let args=[];return {bind(...v){args=v;return this},async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}},async run(){return {meta:{changes:Number(sql.prepare(q).run(...args).changes)}}}}},async batch(stmts){sql.exec('BEGIN');try{const results=[];for(const s of stmts)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
 const origin='https://test.workers.dev',env={DB,GOOGLE_CLIENT_ID:'test-client',ADMIN_EMAILS:'admin@example.com'};
 const key=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
@@ -16,6 +17,17 @@ const cookie=(r,key)=>r.headers.getSetCookie().map(x=>x.split(';')[0]).find(s=>s
 async function login(email,sub,admin=false){const p=admin?'':'/site',cfg=await req(p+'/config'),{nonce}=await cfg.json(),c=cookie(cfg,admin?'owner_nonce':'site_nonce'),credential=await jwt(nonce,email,sub),r=await req(p+'/login','POST',{nonce,credential},c);if(!admin)assert.equal(c,undefined,'site login must work without a challenge cookie');assert.equal(r.status,200,await r.clone().text());assert.equal((await req(p+'/login','POST',{nonce,credential},c)).status,401,'nonce cannot be replayed');return cookie(r,admin?'owner_session':'site_session')}
 const a=await login('visitor@example.com','user1'),b=await login('other@example.com','user2'),admin=await login('admin@example.com','admin',true);
 assert.equal((await req('/admin/orders','GET',undefined,a)).status,401);
+assert.equal((await req('/admin/payment-settings','GET',undefined,a)).status,401);
+assert.equal((await req('/admin/payment-settings','PUT',{base_amount:10,fee_percent:5},admin)).status,200);
+assert.equal((await (await req('/admin/payment-settings','GET',undefined,admin)).json()).base_amount,10);
+assert.equal((await req('/admin/payment-settings','PUT',{mp_access_token:'not-a-real-key'},admin)).status,501);
+assert.equal((await req('/admin/external-settings','PUT',{base_amount:5,fee_percent:2,currency:'USD'},admin)).status,200);
+assert.equal((await req('/admin/user-pricing/visitor%40example.com','PUT',{mp:{base_amount:'8',discount:''},paypal:{base_amount:'',currency:'USD',discount:'1'}},admin)).status,200);
+const prices=await (await req('/admin/user-pricing/visitor%40example.com','GET',undefined,admin)).json();
+assert.equal(prices.pricing.mp.base_amount,8);
+assert.equal(prices.global.mp.base_amount,10);
+assert.equal((await req('/admin/user-pricing/visitor%40example.com','DELETE',undefined,admin)).status,200);
+assert.equal((await (await req('/session','GET',undefined,admin)).json()).name,'Test');
 assert.equal((await req('/orders')).status,401);
 assert.equal((await req('/site/session','GET',undefined,a)).status,200);
 const payload={user:{email:'fake@example.com'},contact:{channel:'email',value:'visitor@example.com'},items:[{id:'123',sport:'football',label:'Example',link:{url:'https://bad.example'}}]};

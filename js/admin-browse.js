@@ -97,15 +97,22 @@ const AdminBrowse = (() => {
     }
 
     // ── busca com sugestões ──
+    // A origem pública do catálogo já é usada pelo site. Não encaminha cookies,
+    // tokens administrativos nem a pesquisa digitada ao servidor externo.
+    const directoryCache = new Map();
     async function search(kind, q) {
-        if (kind === 'team') {
-            const res = await admFetch(`${CONFIG.ADMIN_API_BASE}/lookup/teams?q=${encodeURIComponent(q)}`);
+        const endpoint = kind === 'team' ? 'teams' : 'commentary';
+        let cached = directoryCache.get(endpoint);
+        if (!cached) {
+            const res = await fetch(`${CONFIG.DIRECTORY_API_BASE}/${endpoint}`, { credentials: 'omit', headers: { Accept: 'application/json' } });
             if (!res.ok) return [];
-            return ((await res.json()).data || []).map(t => ({ name: t.nome, hint: [t.tla, t.pais_origem].filter(Boolean).join(' · '), image: t.slug ? `teams_logos/${t.slug}.svg` : '' }));
+            cached = (await res.json()).items || [];
+            if (!Array.isArray(cached)) return [];
+            directoryCache.set(endpoint, cached);
         }
-        const res = await admFetch(`${CONFIG.ADMIN_API_BASE}/lookup/values?field=${NARRATOR_FIELD}&q=${encodeURIComponent(q)}`);
-        if (!res.ok) return [];
-        return ((await res.json()).data || []).map(v => ({ name: typeof v === 'string' ? v : v.name || v.value, hint: '', image: '' }));
+        const query = Utils.stripAccents(q).toLowerCase();
+        return cached.filter(item => item?.name && Utils.stripAccents(String(item.name)).toLowerCase().includes(query))
+            .slice(0, 30).map(item => ({ name: String(item.name), hint: '', image: item.image || KINDS[kind].image(String(item.name)) }));
     }
 
     function bindSearch(kind) {
@@ -150,3 +157,4 @@ const AdminBrowse = (() => {
     }
     return { init, load };
 })();
+

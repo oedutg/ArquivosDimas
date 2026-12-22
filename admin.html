@@ -114,7 +114,7 @@
                             <svg viewBox="0 0 12 12"><path d="M1.5 2.5h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zm5 1.5v4h3.5V4z"/></svg>
                         </span> Banners
                     </button>
-                    <a class="adm-nav-item" href="/admin-local" style="text-decoration:none">Eventos do acervo</a>
+
                     <div class="adm-nav-divider"></div>
                     <button type="button" class="adm-nav-item mt-auto" onclick="admLogout()">
                         <span class="adm-nav-icon">
@@ -1411,7 +1411,6 @@ let filterQuery  = '';
 
 // ── Navegação da sidebar ───────────────────────────────────────────────────
 function switchPanel(name) {
-    if (['mp-settings','paypal-settings','user-pricing'].includes(name)) { notify('Integração de pagamentos própria ainda não configurada.', 'warning'); return; }
     document.querySelectorAll('.adm-panel').forEach(p => p.classList.remove('active'));
     document.querySelectorAll('.adm-nav-item').forEach(n => n.classList.remove('active'));
     document.getElementById(`panel-${name}`)?.classList.add('active');
@@ -1828,7 +1827,7 @@ function buildOrderDetail(o) {
 
     const itemsHtml = items.map((item, idx) => {
         const link     = item.link;
-        const adminUrl = link ? (link.proxyUrl || '#') : null;
+        const adminUrl = link ? (link.proxyUrl || link.url || null) : null;
         const expired  = link && link.expiresAt && new Date(link.expiresAt) < now;
         const disabled = link?.disabled;
         const url      = link ? (link.url || '#') : null;
@@ -1840,7 +1839,7 @@ function buildOrderDetail(o) {
             ? `<div class="adm-item-link-row">
                 <span class="adm-item-link-exp ${expired?'expired':''}">${expText}</span>
                 ${disabled ? '<span class="status-pill status-pill--off text-xs"><i></i>OFF</span>' : ''}
-                ${adminUrl ? `<a href="${adminUrl}" class="action-btn btn-xs adm-btn-warning">
+                ${adminUrl ? `<a href="${esc(adminUrl)}" class="action-btn btn-xs adm-btn-warning" target="_blank" rel="noopener noreferrer">
                     Download
                 </a>` : ''}
                 <button type="button" class="action-btn btn-xs ${disabled?'adm-btn-success':'adm-btn-warning'}"
@@ -2447,6 +2446,7 @@ async function loadMpSettings() {
         const res  = await admFetch(`${ADM_CFG.paymentsBase}/admin/payment-settings`, {
         });
         const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Configuração indisponível.');
 
         document.getElementById('mp-base-amount').value  = data.base_amount || '';
         document.getElementById('mp-fee-percent').value  = data.fee_percent || '';
@@ -2635,6 +2635,7 @@ async function loadExternalSettings() {
     try {
         const res  = await admFetch(`${ADM_CFG.paymentsBase}/admin/external-settings`);
         const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Configuração indisponível.');
         document.getElementById('ext-base-amount').value      = data.base_amount || '';
         document.getElementById('ext-fee-percent').value      = data.fee_percent || '';
         document.getElementById('ext-currency-setting').value = data.currency || 'USD';
