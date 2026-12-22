@@ -43,7 +43,7 @@ function formatGB(gb) {
 
 // ─── Carregamento ────────────────────────────────
 async function loadDisks() {
-    const res = await fetch(`${CONFIG.REQUEST_API_BASE}/storage/disks`);
+    const res = await fetch(`${CONFIG.CATALOG_API_BASE}/storage/disks`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     // A API devolve { data: [ [ { summary, disks } ], { registros, espaco } ] }
@@ -276,3 +276,4 @@ document.addEventListener('DOMContentLoaded', async () => {
         clearTimeout(searchTimer); searchTimer = setTimeout(() => { StorageState.query = e.target.value; renderList(); }, 150);
     });
 });
+

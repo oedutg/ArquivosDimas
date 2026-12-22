@@ -21,9 +21,10 @@ const CONFIG = {
     HOME_BROWSE_API_BASE: location.origin + '/api/owner/browse',
     DIRECTORY_API_BASE: 'https://api-archive.limaalef.com/directory',   // /teams, /competitions, /commentary (KV)
     BANNERS_API_BASE:  location.origin + '/api/owner/banners',
-    REQUEST_API_BASE:  'https://api-archive.limaalef.com',
-    PAYMENTS_API_BASE: 'https://api-archive.limaalef.com',
-    GOOGLE_CLIENT_ID:  '879308026481-pl1bc6q5vrdng493omm4i40nddavgt6a.apps.googleusercontent.com',
+    CATALOG_API_BASE:  'https://api-archive.limaalef.com',
+    REQUEST_API_BASE:  location.origin + '/api/owner',
+    PAYMENTS_API_BASE: location.origin + '/api/owner',
+    GOOGLE_CLIENT_ID:  null, // fornecido pelo Worker durante o login
     CHANGELOG_URL:     'https://api-archive.limaalef.com/changelog',
     CONTEXT_API_URL:   'https://api.limaalef.com/archive/matches?', 
     IMAGE_CONTENT_URL: 'https://img.limaalef.com/',
@@ -257,3 +258,4 @@ CONFIG._setupHeaderUser = async function (container) {
     document.addEventListener('languagechange', render);
     render();
 };
+

@@ -65,15 +65,6 @@ async function currentSession(r,env){
   const row=await env.DB.prepare('SELECT email,expires_at FROM owner_sessions WHERE token_hash=? AND expires_at>?').bind(await digest(token),now()).first();
   return row && allow(env).includes(row.email) ? row:null;
 }
-function eventData(data){
-  const str=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
-  const title=str(data.title,180), sport=str(data.sport,60), competition=str(data.competition,120), event_date=str(data.event_date,10), media_url=str(data.media_url,1500), notes=str(data.notes,2000);
-  if(!title || !sport || !/^\d{4}-\d{2}-\d{2}$/.test(event_date))throw new Error('Título, esporte e data são obrigatórios.');
-  const date=new Date(event_date+'T00:00:00Z');if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==event_date)throw new Error('Data inválida.');
-  if(media_url){const u=new URL(media_url);if(u.protocol!=='https:'||u.username||u.password)throw new Error('Use um link HTTPS válido.');}
-  return [title,sport,competition,event_date,media_url,notes,now()];
-}
-
 const clean=(v,n)=>typeof v==='string'?v.trim().slice(0,n):'';
 const safeLink=v=>{const value=clean(v,1500);if(!value)return '';try{if(value.startsWith('/')&&!value.startsWith('//'))return value;const u=new URL(value,'https://local.invalid/');if(u.protocol==='https:'&&!u.username&&!u.password)return value;}catch{}return '';};
 function bannerStatus(b){return !b.enabled?'disabled':b.starts_at&&Date.parse(b.starts_at)>Date.now()?'scheduled':b.ends_at&&Date.parse(b.ends_at)<=Date.now()?'expired':'active';}
@@ -123,6 +114,125 @@ async function contentRoutes(request,env,path,method,authenticated){
  return null;
 }
 
+async function siteSession(r,env){
+ const token=getCookie(r,'site_session');
+ if(!/^[a-f0-9]{64}$/.test(token))return null;
+ const row=await env.DB.prepare('SELECT google_sub,profile,expires_at FROM owner_site_sessions WHERE token_hash=? AND expires_at>?').bind(await digest(token),now()).first();
+ return row?{sub:row.google_sub,user:JSON.parse(row.profile),expiresAt:row.expires_at}:null;
+}
+async function siteAuth(r,env,path,method){
+ const db=env.DB;
+ if(path===PREFIX+'/site/config'&&method==='GET'){
+  const nonce=random();
+  await db.batch([db.prepare('DELETE FROM owner_login_challenges WHERE expires_at<=?').bind(now()),db.prepare('INSERT INTO owner_login_challenges(nonce_hash,expires_at) VALUES(?,?)').bind(await digest('site:'+nonce),now()+600)]);
+  return json({clientId:env.GOOGLE_CLIENT_ID,nonce},200,{'Set-Cookie':cookie('site_nonce',nonce,600)});
+ }
+ if(path===PREFIX+'/site/login'&&method==='POST'){
+  let input;try{input=await body(r);}catch{return error('Solicitação inválida.',400);}
+  const nonce=input.nonce;
+  if(typeof nonce!=='string'||!/^[a-f0-9]{64}$/.test(nonce)||nonce!==getCookie(r,'site_nonce'))return error('Login expirado. Tente novamente.',401);
+  const hash=await digest('site:'+nonce);
+  if(!await db.prepare('SELECT nonce_hash FROM owner_login_challenges WHERE nonce_hash=? AND expires_at>?').bind(hash,now()).first())return error('Login expirado. Tente novamente.',401);
+  let claims;try{claims=await googleClaims(input.credential,env,nonce);}catch(e){return error('Não foi possível verificar a conta Google ('+e.message+').',401);}
+  const consumed=await db.prepare('DELETE FROM owner_login_challenges WHERE nonce_hash=? AND expires_at>?').bind(hash,now()).run();
+  if(!consumed.meta.changes)return error('Login já utilizado. Tente novamente.',401);
+  const email=claims.email.toLowerCase(), user={email,name:clean(claims.name,120)||email,picture:'',provider:'google',isAdmin:allow(env).includes(email)};
+  try{const p=new URL(claims.picture);if(p.protocol==='https:'&&(p.hostname==='googleusercontent.com'||p.hostname.endsWith('.googleusercontent.com')))user.picture=p.href;}catch{}
+  const token=random(), expiresAt=now()+TTL;
+  await db.batch([db.prepare('DELETE FROM owner_site_sessions WHERE expires_at<=?').bind(now()),db.prepare('INSERT INTO owner_site_sessions(token_hash,google_sub,profile,expires_at) VALUES(?,?,?,?)').bind(await digest(token),claims.sub,JSON.stringify(user),expiresAt)]);
+  return json({user,expiresAt},200,{'Set-Cookie':cookie('site_session',token,TTL)});
+ }
+ if(path===PREFIX+'/site/session'&&method==='GET'){const s=await siteSession(r,env);return s?json({user:s.user,expiresAt:s.expiresAt}):error('Sessão expirada.',401);}
+ if(path===PREFIX+'/site/logout'&&method==='POST'){
+  const token=getCookie(r,'site_session');if(/^[a-f0-9]{64}$/.test(token))await db.prepare('DELETE FROM owner_site_sessions WHERE token_hash=?').bind(await digest(token)).run();
+  return json({ok:true},200,{'Set-Cookie':cookie('site_session','',0)});
+ }
+ return null;
+}
+const orderStatuses=['pending','processing','ready','completed','expired','cancelled'];
+function orderView(order,admin=false){
+ const o=structuredClone(order),released=!!o.paymentAccessGranted||!!o.externalPayment;
+ const showLinks=released&&['ready','completed'].includes(o.status);
+ o.access={paid:released,showLinks,showPayment:false,showValues:false};
+ if(!admin){
+  o.items=(o.items||[]).map(item=>{
+   if(item.link){const l=item.link;item.link={disabled:!!l.disabled,expiresAt:l.expiresAt||null};if(showLinks&&!l.disabled&&(!l.expiresAt||Date.parse(l.expiresAt)>Date.now()))item.link.url=l.url;}
+   return item;
+  });
+ }
+ return o;
+}
+function buildOrder(input,session){
+ if(!input||!Array.isArray(input.items)||!input.items.length||input.items.length>30)throw Error('Selecione de 1 a 30 itens.');
+ const seen=new Set();
+ const items=input.items.map(i=>{
+  const id=clean(String(i?.id??''),160),sport=clean(i?.sport,25);
+  if(!/^[A-Za-z0-9_.:-]+$/.test(id)||!['football','multisport','motor','carnaval','allsports'].includes(sport))throw Error('Item inválido.');
+  const k=sport+':'+id;if(seen.has(k))throw Error('Item duplicado.');seen.add(k);
+  return {id,sport,label:clean(i.label,250),date:clean(i.date,100),meta:clean(i.meta,250),station:clean(i.station,120),link:null};
+ });
+ const channel=input.contact?.channel,value=clean(input.contact?.value,250);
+ if(!['email','whatsapp','telegram','bluesky','x'].includes(channel)||!value)throw Error('Contato inválido.');
+ const createdAt=new Date().toISOString();
+ return {id:'ORD-'+crypto.randomUUID(),user:session.user,contact:{channel,value},lang:clean(input.lang,12)||'pt-BR',items,notes:clean(input.notes,2000),status:'pending',createdAt,updatedAt:createdAt,paymentAccessGranted:false,paymentExternal:false};
+}
+async function publicOrders(r,env,path,method){
+ const match=path.match(/^\/api\/owner\/orders\/(ORD-[a-f0-9-]{36})$/);
+ if(!(path===PREFIX+'/orders'&&['GET','POST'].includes(method))&&!(match&&method==='GET'))return null;
+ const s=await siteSession(r,env);if(!s)return error('Faça login para continuar.',401);
+ const db=env.DB;
+ if(path===PREFIX+'/orders'&&method==='POST'){
+  let o;try{o=buildOrder(await body(r),s);}catch(e){return error(e.message,400);}
+  await db.batch([db.prepare('INSERT INTO owner_orders(id,data) VALUES(?,?)').bind(o.id,JSON.stringify(o)),db.prepare('INSERT INTO owner_order_identity(order_id,google_sub,created_at) VALUES(?,?,?)').bind(o.id,s.sub,now())]);
+  return json({orderId:o.id,linksAvailable:false},201);
+ }
+ if(match){
+  const row=await db.prepare('SELECT o.data FROM owner_orders o JOIN owner_order_identity i ON i.order_id=o.id WHERE o.id=? AND i.google_sub=?').bind(match[1],s.sub).first();
+  return row?json(orderView(JSON.parse(row.data))):error('Pedido não encontrado.',404);
+ }
+ const rows=await db.prepare('SELECT o.data FROM owner_order_identity i JOIN owner_orders o ON o.id=i.order_id WHERE i.google_sub=? ORDER BY i.created_at DESC LIMIT 500').bind(s.sub).all();
+ return json({orders:rows.results.map(x=>orderView(JSON.parse(x.data)))});
+}
+function linkExpiry(hours){
+ if(hours===null||hours===0)return null;
+ if(!Number.isInteger(hours)||hours<0||hours>8760)throw Error('Validade inválida.');
+ return new Date(Date.now()+hours*3600000).toISOString();
+}
+async function adminOrders(r,env,path,method){
+ const m=path.match(/^\/api\/owner\/orders\/(ORD-[a-f0-9-]{36})(?:\/(admin|item\/(\d+)\/link|links\/(disable-all|activate-all)))?$/);
+ if(!m)return null;
+ const db=env.DB,id=m[1],suffix=m[2],row=await db.prepare('SELECT data FROM owner_orders WHERE id=?').bind(id).first();
+ if(!row)return error('Pedido não encontrado.',404);
+ const o=JSON.parse(row.data);
+ if(method==='GET'&&suffix==='admin')return json(orderView(o,true));
+ if(method==='DELETE'&&!suffix){await db.batch([db.prepare('DELETE FROM owner_order_identity WHERE order_id=?').bind(id),db.prepare('DELETE FROM owner_orders WHERE id=?').bind(id)]);return json({success:true});}
+ if(method!=='PUT')return error('Método inválido.',405);
+ let input={};try{if(r.body)input=await body(r);if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Dados inválidos.');
+  if(!suffix){
+   const allowed=['status','paymentAccessGranted'];
+   if(!Object.keys(input).length||Object.keys(input).some(k=>!allowed.includes(k)))return error('Configuração de pagamento ainda indisponível.',501);
+   if('status'in input){if(!orderStatuses.includes(input.status))throw Error('Status inválido.');o.status=input.status;}
+   if('paymentAccessGranted'in input){if(typeof input.paymentAccessGranted!=='boolean')throw Error('Acesso inválido.');o.paymentAccessGranted=input.paymentAccessGranted;}
+  }else if(m[3]!==undefined){
+   const item=o.items[Number(m[3])];if(!item)throw Error('Item não encontrado.');
+   if(input.remove===true)item.link=null;
+   else{
+    const l={...(item.link||{disabled:true,expiresAt:null})};
+    if('gdrive_id'in input&&input.gdrive_id)return error('Integração Google Drive ainda indisponível.',501);
+    if('url'in input){const u=new URL(input.url);if(u.protocol!=='https:'||u.username||u.password)throw Error('Informe um link HTTPS válido.');l.url=u.href;}
+    if(!l.url)throw Error('Informe um link primeiro.');
+    if('disabled'in input){if(typeof input.disabled!=='boolean')throw Error('Estado inválido.');l.disabled=input.disabled;}
+    if('expiry_hours'in input)l.expiresAt=linkExpiry(input.expiry_hours);
+    item.link=l;
+   }
+  }else if(m[4])for(const item of o.items){if(item.link){item.link.disabled=m[4]==='disable-all';if(m[4]==='activate-all')item.link.expiresAt=linkExpiry(input.expiry_hours??0);}}
+  else return error('Operação indisponível.',501);
+ }catch(e){return error(e.message,400);}
+ o.updatedAt=new Date().toISOString();
+ const result=await db.prepare('UPDATE owner_orders SET data=? WHERE id=? AND data=?').bind(JSON.stringify(o),id,row.data).run();
+ return result.meta.changes?json({success:true}):error('Pedido alterado. Atualize a página.',409);
+}
+
 export default {async fetch(request,env){
   const u=new URL(request.url), path=u.pathname, method=request.method;
   if(!path.startsWith(PREFIX+'/'))return env.ASSETS?env.ASSETS.fetch(request):new Response('Not found',{status:404});
@@ -130,6 +240,8 @@ export default {async fetch(request,env){
   if(method!=='GET' && request.headers.get('Origin')!==u.origin)return error('Origem não autorizada.',403);
   if(!env.DB || !env.GOOGLE_CLIENT_ID || !allow(env).length)return error('Administração ainda não configurada.',503);
   try{
+    const siteAuthResponse=await siteAuth(request,env,path,method);if(siteAuthResponse)return siteAuthResponse;
+    const ordersResponse=await publicOrders(request,env,path,method);if(ordersResponse)return ordersResponse;
     const publicContent=await contentRoutes(request,env,path,method,false);
     if(publicContent)return publicContent;
     if(path===PREFIX+'/auth-health' && method==='GET'){
@@ -173,32 +285,14 @@ export default {async fetch(request,env){
     }
     const session=await currentSession(request,env);
     if(!session)return error('Faça login para continuar.',401);
+    const adminOrderResponse=await adminOrders(request,env,path,method);if(adminOrderResponse)return adminOrderResponse;
     const adminContent=await contentRoutes(request,env,path,method,true);if(adminContent)return adminContent;
     if(path===PREFIX+'/session' && method==='GET')return json({email:session.email});
     if(path===PREFIX+'/logout' && method==='POST'){
       await env.DB.prepare('DELETE FROM owner_sessions WHERE token_hash=?').bind(await digest(getCookie(request,'owner_session'))).run();
       return json({ok:true},200,{'Set-Cookie':cookie('owner_session','',0)});
     }
-    if(path===PREFIX+'/events' && method==='GET'){
-      const result=await env.DB.prepare('SELECT * FROM owner_events ORDER BY event_date DESC,updated_at DESC LIMIT 500').all();
-      return json({events:result.results});
-    }
-    if(path===PREFIX+'/events' && method==='POST'){
-      let values;try{values=eventData(await body(request));}catch{return error('Confira título, esporte, data e link HTTPS.',400);}
-      const id=crypto.randomUUID();
-      await env.DB.prepare('INSERT INTO owner_events(id,title,sport,competition,event_date,media_url,notes,updated_at) VALUES(?,?,?,?,?,?,?,?)').bind(id,...values).run();
-      return json({id},201);
-    }
-    const match=path.match(/^\/api\/owner\/events\/([a-f0-9-]{36})$/);
-    if(match && method==='PUT'){
-      let values;try{values=eventData(await body(request));}catch{return error('Confira os campos do evento.',400);}
-      const res=await env.DB.prepare('UPDATE owner_events SET title=?,sport=?,competition=?,event_date=?,media_url=?,notes=?,updated_at=? WHERE id=?').bind(...values,match[1]).run();
-      return res.meta.changes?json({ok:true}):error('Evento não encontrado.',404);
-    }
-    if(match && method==='DELETE'){
-      const res=await env.DB.prepare('DELETE FROM owner_events WHERE id=?').bind(match[1]).run();
-      return res.meta.changes?json({ok:true}):error('Evento não encontrado.',404);
-    }
     return error('Funcionalidade ainda não conectada ao backend próprio.',501);
   }catch(e){console.error('Owner API failure', e?.name||'Error');return error('Não foi possível concluir a operação.',500);}
 }};
+

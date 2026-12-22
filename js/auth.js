@@ -1,138 +1,70 @@
-/* ============================================================
-   AUTH — sessão única para as três áreas do site:
-     • Auth.site  → visitante logado (pedidos)      rq_token / rq_user
-     • Auth.admin → administrador                   adm_token / adm_user
-   As chaves ficam separadas de propósito (áreas segregadas), mas o
-   código de login, expiração e requisições autenticadas é o mesmo.
-   A AUTORIZAÇÃO real é sempre do servidor; o cliente só esconde telas.
-   ============================================================ */
+/* Sessão de visitantes do próprio Worker. A autorização é sempre no servidor. */
 const Auth = (() => {
-    const t = key => (typeof LanguageManager !== 'undefined' ? LanguageManager.t(key) : key);
-
-    function notify(message, type = 'error') {
-        if (typeof Utils !== 'undefined' && Utils.showNotification) Utils.showNotification(message, type);
-        else console[type === 'error' ? 'error' : 'log'](message);
-    }
-
-    // Decodifica o payload de um JWT respeitando UTF-8 (nomes com acento).
-    function decodeJwt(token) {
-        const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-        return JSON.parse(decodeURIComponent(
-            atob(base64).split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join('')
-        ));
-    }
-
-    function readStorage(key) { try { return localStorage.getItem(key); } catch { return null; } }
-    function writeStorage(key, value) { try { localStorage.setItem(key, value); } catch { /* indisponível */ } }
-    function removeStorage(key) { try { localStorage.removeItem(key); } catch { /* indisponível */ } }
-
-    function create({ tokenKey, userKey, requireAdmin = false }) {
-        let token = null;
-        let user = null;
-
-        const session = {
-            get token() { return token; },
-            get user() { return user; },
-            get isLoggedIn() { return !!token; },
-
-            save(newToken, newUser) {
-                token = newToken;
-                user = newUser;
-                writeStorage(tokenKey, newToken);
-                writeStorage(userKey, JSON.stringify(newUser));
-            },
-
-            clear() {
-                token = null;
-                user = null;
-                removeStorage(tokenKey);
-                removeStorage(userKey);
-            },
-
-            // Restaura do storage; descarta token inválido ou expirado.
-            restore() {
-                const stored = readStorage(tokenKey);
-                if (!stored) return false;
-                try {
-                    const p = decodeJwt(stored);
-                    if (p.exp && p.exp < Math.floor(Date.now() / 1000)) { session.clear(); return false; }
-                    const storedUser = readStorage(userKey);
-                    token = stored;
-                    user = storedUser
-                        ? JSON.parse(storedUser)
-                        : { name: p.name || p.email, email: p.email, picture: p.picture || '' };
-                    return true;
-                } catch {
-                    session.clear();
-                    return false;
-                }
-            },
-
-            // Login com Google Identity Services. Chama onSuccess(user) ou onError(mensagem).
-            login({ onSuccess, onError } = {}) {
-                const fail = message => (onError ? onError(message) : notify(message, 'error'));
-
-                if (!window.google?.accounts?.id) { fail(t('requestGSINotLoaded')); return; }
-
-                google.accounts.id.initialize({
-                    client_id: CONFIG.GOOGLE_CLIENT_ID,
-                    cancel_on_tap_outside: false,
-                    auto_select: false,
-                    callback: async response => {
-                        try {
-                            const res = await fetch(`${CONFIG.REQUEST_API_BASE}/auth/verify`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ credential: response.credential }),
-                            });
-                            const data = await res.json().catch(() => ({}));
-                            if (!res.ok) { fail(data.error || t('requestLoginError')); return; }
-                            if (requireAdmin && !data.isAdmin) { fail(data.error || t('authDenied')); return; }
-
-                            const p = decodeJwt(response.credential);
-                            // isAdmin vem do servidor e fica na sessão só para decidir o que MOSTRAR;
-                            // quem autoriza cada operação é sempre o servidor.
-                            const profile = { name: p.name || p.email, email: p.email, picture: p.picture || '', isAdmin: !!data.isAdmin };
-                            session.save(data.token, profile);
-                            onSuccess?.(profile, data);
-                        } catch {
-                            fail(t('requestLoginError'));
-                        }
-                    },
-                });
-                google.accounts.id.prompt();
-            },
-
-            logout(onDone) {
-                session.clear();
-                onDone?.();
-            },
-
-            // fetch autenticado. 401 (e 403 no admin) encerram a sessão de forma única.
-            async fetch(url, options = {}, { onExpired } = {}) {
-                const headers = { ...(options.headers || {}), Authorization: `Bearer ${token}` };
-                const res = await fetch(url, { ...options, headers });
-                if (res.status === 401 || (requireAdmin && res.status === 403)) {
-                    session.clear();
-                    notify(t('authSessionExpired'), 'error');
-                    (onExpired || (() => location.reload()))();
-                }
-                return res;
-            },
-        };
-        return session;
-    }
-
-    const site  = create({ tokenKey: 'rq_token',  userKey: 'rq_user' });
-    const admin = create({ tokenKey: 'adm_token', userKey: 'adm_user', requireAdmin: true });
-
-    // Sessão com permissão de administrador, venha ela do login do admin ou do login do site
-    // (a resposta do servidor marca isAdmin). Retorna null se não houver.
-    function adminSession() {
-        if (admin.restore()) return admin;
-        if (site.restore() && site.user?.isAdmin) return site;
-        return null;
-    }
-
-    return { decodeJwt, create, site, admin, adminSession };
+ const base=location.origin+'/api/owner';
+ const storageKey='sa_site_profile_v1';
+ let user=null,expiresAt=0,checking=false,initialized=false;
+ try{localStorage.removeItem('rq_token');localStorage.removeItem('rq_user');localStorage.removeItem('adm_token');localStorage.removeItem('adm_user');}catch{}
+ const notify=message=>typeof Utils!=='undefined'&&Utils.showNotification?Utils.showNotification(message,'error'):console.warn(message);
+ const changed=()=>document.dispatchEvent(new Event('authchange'));
+ function save(data){user=data.user;expiresAt=data.expiresAt;try{localStorage.setItem(storageKey,JSON.stringify({user,expiresAt}));}catch{}}
+ function clear(){user=null;expiresAt=0;try{localStorage.removeItem(storageKey);}catch{}}
+ async function request(path,options={}){
+  const res=await fetch(base+path,{...options,credentials:'same-origin'});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok)throw Object.assign(new Error(data.error||'HTTP '+res.status),{status:res.status});
+  return data;
+ }
+ async function verify(){
+  if(checking)return;checking=true;
+  try{const data=await request('/site/session');save(data);}
+  catch(e){if(e.status===401){clear();changed();if(document.querySelector('#rq-dashboard:not(.is-hidden), #rd-content:not(.is-hidden)'))location.reload();}}
+  finally{checking=false;}
+ }
+ async function googleReady(){
+  if(window.google?.accounts?.id)return;
+  let script=[...document.scripts].find(s=>s.src==='https://accounts.google.com/gsi/client');
+  if(!script){script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;document.head.append(script);}
+  for(let i=0;i<60;i++){if(window.google?.accounts?.id)return;await new Promise(r=>setTimeout(r,200));}
+  throw Error('O login do Google não carregou. Tente novamente.');
+ }
+ const site={
+  get user(){return user;},
+  get isLoggedIn(){return !!user&&expiresAt>Date.now()/1000;},
+  restore(){
+   if(!initialized){initialized=true;try{const d=JSON.parse(localStorage.getItem(storageKey)||'null');if(d?.user&&d.expiresAt>Date.now()/1000){user=d.user;expiresAt=d.expiresAt;void verify();}else clear();}catch{clear();}}
+   return site.isLoggedIn;
+  },
+  async login({onSuccess,onError}={}){
+   const fail=onError||notify;
+   const button=['om-login-google','rq-login-google','rd-login-google'].map(id=>document.getElementById(id)).find(el=>el&&el.getClientRects().length);
+   if(!button){fail('Botão de login indisponível. Atualize a página.');return;}
+   button.disabled=true;
+   try{
+    const cfg=await request('/site/config');await googleReady();
+    let host=button.parentElement.querySelector('.site-google-button');
+    if(!host){host=document.createElement('div');host.className='site-google-button';host.style.cssText='display:flex;justify-content:center;max-width:100%';button.after(host);}
+    host.replaceChildren();
+    google.accounts.id.initialize({client_id:cfg.clientId,nonce:cfg.nonce,auto_select:false,callback:async response=>{
+     try{const data=await request('/site/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:response.credential,nonce:cfg.nonce})});save(data);initialized=true;changed();onSuccess?.(user,data);}
+     catch(e){host.remove();button.hidden=false;button.style.display='';button.disabled=false;fail(e.message);}
+    }});
+    google.accounts.id.renderButton(host,{theme:'outline',size:'large',text:'signin_with'});
+    button.hidden=true;button.style.display='none';
+   }catch(e){button.disabled=false;fail(e.message);}
+  },
+  async logout(onDone){
+   try{await request('/site/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});clear();changed();onDone?.();}
+   catch(e){notify(e.message);}
+  },
+  async fetch(url,options={}, {onExpired}={}){
+   const dest=new URL(url,location.origin);
+   if(dest.origin!==location.origin||!dest.pathname.startsWith('/api/owner/'))return Response.json({error:'Servidor externo bloqueado.'},{status:403});
+   const headers=new Headers(options.headers||{});headers.delete('Authorization');
+   const res=await fetch(dest,{...options,headers,credentials:'same-origin'});
+   if(res.status===401){clear();changed();notify('Sessão expirada. Entre novamente.');(onExpired||(()=>location.reload()))();}
+   return res;
+  }
+ };
+ // A edição de partidas continua no serviço externo; não reaproveita a sessão pública.
+ return {site,adminSession:()=>null};
 })();

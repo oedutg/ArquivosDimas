@@ -27,7 +27,7 @@ const RequestModule = (() => {
     let cart   = JSON.parse(localStorage.getItem('sa_cart') || '[]');
     let user   = null;
     if (Auth.site.restore()) {
-        user = { ...Auth.site.user, provider: 'google', token: Auth.site.token };
+        user = { ...Auth.site.user, provider: 'google' };
     }
     let _panel = null;
 
@@ -474,11 +474,10 @@ const RequestModule = (() => {
         _setBusy(true);
 
         try {
-            const res = await fetch(`${CFG.apiBase}/orders`, {
+            const res = await Auth.site.fetch(`${CFG.apiBase}/orders`, {
                 method:  'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    user:    { name: user.name, email: user.email, picture: user.picture, provider: user.provider },
                     contact: { channel, value: contact },
                     lang: LanguageManager.currentLang || document.documentElement.lang || 'en',
                     items:   cart,
@@ -556,36 +555,12 @@ const RequestModule = (() => {
     //  OAUTH — Google
     // ══════════════════════════════════════════════════════════
     async function _loginGoogle() {
-        // Fallback: se GSI não carregou, usa popup OAuth redirect
-        if (!window.google?.accounts?.id) { _openOAuthPopup('google'); return; }
-        Auth.site.login({
-            onSuccess: (profile, data) => {
-                user = {
-                    ...profile,
-                    provider: 'google',
-                    token:    data.token,   // JWT próprio, validado pelo backend
-                    isAdmin:  data.isAdmin,
-                };
+        await Auth.site.login({
+            onSuccess: profile => {
+                user = { ...profile, provider: 'google' };
                 _renderContactStep();
             },
             onError: message => Utils.showNotification(message || 'Erro ao autenticar com Google', 'error'),
-        });
-    }
-
-    // ── OAuth popup fallback (Google redirect flow) ───────────
-    function _openOAuthPopup(provider) {
-        const popup = window.open(
-            `${CFG.apiBase}/auth/${provider}?origin=${encodeURIComponent(window.location.origin)}`,
-            'oauth', 'width=500,height=600'
-        );
-        window.addEventListener('message', function handler(e) {
-            if (!e.origin.includes('workers.dev') && e.origin !== window.location.origin) return;
-            if (e.data?.type === 'oauth_success') {
-                user = e.data.user; // já contém token JWT próprio (emitido no callback do worker)
-                window.removeEventListener('message', handler);
-                popup?.close();
-                _renderContactStep();
-            }
         });
     }
 
