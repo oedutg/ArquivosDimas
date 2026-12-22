@@ -574,6 +574,8 @@ async function submitCpf() {
             return;
         }
 
+        if (data.paid || data.test || data.status === 'cancelled') { await loadOrder(); return; }
+        if (!data.paymentId || !data.pixCopyPaste || !data.pixQrBase64) { body.innerHTML = `<div class="text-error mb-4">Cobrança localizada, mas o QR Code ainda não está disponível.</div>${renderCpfStep()}`; return; }
         _payState.mpPaymentId  = String(data.paymentId);
         _payState.pixCopyPaste = data.pixCopyPaste;
         _payState.pixQrBase64  = data.pixQrBase64;

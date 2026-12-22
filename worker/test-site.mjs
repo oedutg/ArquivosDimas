@@ -11,14 +11,15 @@ sql.exec(readFileSync(new URL('./migrations/0006_payment_indexes.sql',import.met
 const DB={prepare(q){let args=[];return {bind(...v){args=v;return this},async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}},async run(){return {meta:{changes:Number(sql.prepare(q).run(...args).changes)}}}}},async batch(stmts){sql.exec('BEGIN');try{const results=[];for(const s of stmts)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
 const origin='https://test.workers.dev',env={DB,GOOGLE_CLIENT_ID:'test-client',ADMIN_EMAILS:'admin@example.com',PAYMENT_CREDENTIALS_KEY:'1'.repeat(64)};
 const key=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
-let mpCreated=0,ppCreated=0,ppCaptured=0,mpOrderId,ppOrderId,mpApproved=false,ppApproved=false,ppMode='sandbox',fakePpId='PP123',mpBadAmount=false,mpTestMode='ok';
+let mpCreated=0,ppCreated=0,ppCaptured=0,mpOrderId,ppOrderId,mpApproved=false,ppApproved=false,ppMode='sandbox',fakePpId='PP123',mpBadAmount=false,mpTestMode='ok',mpCreateDate=null;
 const jwk=await crypto.subtle.exportKey('jwk',key.publicKey);jwk.kid='test';jwk.alg='RS256';globalThis.fetch=async(url,opts)=>{
  if(url==='https://api.mercadopago.com/v1/payments'&&opts.method==='POST'){
    mpCreated++;const b=JSON.parse(opts.body);mpOrderId=b.external_reference;
    assert.equal(b.transaction_amount,8.42);assert.equal(b.payer.identification.number,'52998224725');assert.ok(opts.headers['X-Idempotency-Key']);
-   return Response.json({id:123456,external_reference:mpOrderId,currency_id:'BRL',payment_method_id:'pix',transaction_amount:8.42,status:'pending',point_of_interaction:{transaction_data:{qr_code:'fake-pix',qr_code_base64:'YWJj'}}});
+   mpCreateDate=new Date().toISOString();throw new Error('simulated_lost_response');
  }
- if(url==='https://api.mercadopago.com/v1/payments/123456')return Response.json({id:123456,external_reference:mpOrderId,currency_id:'BRL',payment_method_id:'pix',transaction_amount:mpBadAmount?0.01:8.42,status:mpApproved?'approved':'pending',live_mode:true});
+ if(url.startsWith('https://api.mercadopago.com/v1/payments/search?'))return Response.json({paging:{total:1},results:[{id:123456,external_reference:mpOrderId,date_created:mpCreateDate,currency_id:'BRL',payment_method_id:'pix',transaction_amount:8.42,status:'pending'}]});
+ if(url==='https://api.mercadopago.com/v1/payments/123456')return Response.json({id:123456,external_reference:mpOrderId,date_created:mpCreateDate,currency_id:'BRL',payment_method_id:'pix',transaction_amount:mpBadAmount?0.01:8.42,status:mpApproved?'approved':'pending',live_mode:true,point_of_interaction:{transaction_data:{qr_code:'fake-pix',qr_code_base64:'YWJj'}}});
  if(url.endsWith('/v2/checkout/orders')&&opts.method==='POST'){
    ppCreated++;const b=JSON.parse(opts.body);ppOrderId=b.purchase_units[0].custom_id;ppMode=url.includes('sandbox')?'sandbox':'live';
    assert.equal(b.purchase_units[0].amount.value,'5.00');assert.ok(opts.headers['PayPal-Request-Id']);
@@ -117,7 +118,8 @@ assert.equal((await req('/orders/'+pixId+'/links/activate-all','PUT',{expiry_hou
 assert.equal((await req('/payments/create','POST',{orderId:pixId,cpf:'52998224725'},b)).status,404);
 assert.equal((await req('/download/owner/'+pixId+'/0','GET',undefined,a)).status,403);
 const px=await req('/payments/create','POST',{orderId:pixId,cpf:'52998224725',amount:0.01},a);
-assert.equal(px.status,200,await px.clone().text());assert.equal((await px.json()).amount,8.42);
+assert.equal(px.status,502);assert.match((await px.json()).error,/conectar/);
+const recovered=await req('/payments/create','POST',{orderId:pixId,cpf:'52998224725'},a);assert.equal(recovered.status,200,await recovered.clone().text());const recoveredData=await recovered.json();assert.equal(recoveredData.amount,8.42);assert.equal(recoveredData.pixCopyPaste,'fake-pix');
 assert.equal((await req('/payments/create','POST',{orderId:pixId,cpf:'52998224725'},a)).status,200);assert.equal(mpCreated,1);
 assert.equal((await req('/orders/'+pixId,'PUT',{paymentAmount:1},admin)).status,409);
 assert.equal((await req('/payments/123456/status','GET',undefined,b)).status,404);

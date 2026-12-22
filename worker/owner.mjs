@@ -389,9 +389,16 @@ async function pricedOrder(env,o,config){
  return o;
 }
 async function paymentFetch(url,opts={}){
- const res=await fetch(url,{...opts,redirect:'error',signal:AbortSignal.timeout(12000)});
- if(!res.ok){const e=new Error('provider_error');e.providerStatus=res.status;throw e;}
- return res.json();
+ let res;
+ try{res=await fetch(url,{...opts,redirect:'manual',signal:AbortSignal.timeout(20000)});}
+ catch(e){throw new Error(e?.name==='TimeoutError'||e?.name==='AbortError'?'provider_timeout':'provider_network');}
+ if(!res.ok){
+  const e=new Error('provider_error');e.providerStatus=res.status;
+  // Only allow structured numeric error codes, never echo raw provider messages or payer data.
+  try{const d=await res.json();e.providerCode=(d.cause||[]).map(x=>String(x.code)).find(v=>/^\d{1,8}$/.test(v))||'';}catch{}
+  throw e;
+ }
+ try{return await res.json();}catch{throw new Error('provider_json');}
 }
 async function ppToken(env,mode){
  const c=await readPaymentCredentials(env,mode);
@@ -444,7 +451,7 @@ async function reservePayment(env,r,o,row,provider,config,quote){
   if(old.provider!==provider)throw new Error('payment_changed');
   if(old.status==='approved'||old.status==='test_approved')return old;
   if(old.status==='pending')return old;
-  if(Date.now()-old.startedAt>60*60*1000)throw new Error('payment_review');
+  if(old.provider!=='mercadopago'&&Date.now()-old.startedAt>60*60*1000)throw new Error('payment_review');
   return old;
  }
  const p={provider,attempt:crypto.randomUUID(),status:'creating',startedAt:Date.now(),quote,...(provider==='paypal'?{mode:config.mode}:{})};
@@ -502,6 +509,55 @@ async function syncPaypal(env,o,token){
   if(live)x.externalPayment={amount:p.quote.amount,currency:p.quote.currency,discount:p.quote.discount,reference:cap.id,paidAt,recordedAt:new Date().toISOString(),recordedBy:'paypal:auto'};
  });
 }
+
+function mpMatches(o,p,data){
+ return /^\d{1,40}$/.test(String(data?.id))&&data.external_reference===o.id&&data.currency_id==='BRL'&&data.payment_method_id==='pix'&&cents(data.transaction_amount)===cents(p.quote.amount);
+}
+function mpRecoveryMatches(o,p,data){
+ if(!mpMatches(o,p,data))return false;
+ if(data.metadata?.archive_attempt)return data.metadata.archive_attempt===p.attempt;
+ const t=Date.parse(data.date_created);
+ return Number.isFinite(t)&&t>=p.startedAt-60000&&t<=Date.now()+60000;
+}
+async function findMpPayment(env,o,p){
+ const q=new URLSearchParams({external_reference:o.id,sort:'date_created',criteria:'desc',range:'date_created',begin_date:new Date(p.startedAt-60000).toISOString(),end_date:'NOW',limit:'30'});
+ const result=await mpCall(env,'/v1/payments/search?'+q.toString());
+ if(!Array.isArray(result.results)||Number(result.paging?.total||result.results.length)>30)throw new Error('payment_review');
+ const candidates=result.results.filter(d=>mpRecoveryMatches(o,p,d));
+ if(candidates.length>1)throw new Error('payment_review');
+ if(candidates.length===0)return null;
+ const data=await mpCall(env,'/v1/payments/'+String(candidates[0].id));
+ if(!mpRecoveryMatches(o,p,data))throw new Error('payment_mismatch');
+ return data;
+}
+async function attachMpPayment(env,o,p,data){
+ if(!mpMatches(o,p,data))throw new Error('payment_mismatch');
+ const id=String(data.id),tx=data.point_of_interaction?.transaction_data;
+ const qr=typeof tx?.qr_code_base64==='string'?tx.qr_code_base64.replace(/\s/g,''):'';
+ const copy=typeof tx?.qr_code==='string'?tx.qr_code:'';
+ const qrValid=!!(copy&&copy.length<=4096&&qr&&qr.length<=150000&&/^[A-Za-z0-9+/=]+$/.test(qr));
+ const definitive=['approved','rejected','cancelled','refunded','charged_back'].includes(data.status)||Number(data.transaction_amount_refunded||0)>0;
+ const saved=await updatePayment(env.DB,o.id,p.attempt,x=>{
+  if(x.payment.status!=='creating')return false;
+  Object.assign(x.payment,{mpPaymentId:id,status:'pending',expiresAt:data.date_of_expiration||new Date(p.startedAt+60*60*1000).toISOString()});
+  if(qrValid)Object.assign(x.payment,{pixCopyPaste:copy,pixQrBase64:qr});
+ });
+ if(saved.payment.mpPaymentId!==id)throw new Error('payment_review');
+ if(definitive)return syncMp(env,saved,data);
+ if(!qrValid)throw new Error('payment_qr');
+ return saved;
+}
+function checkoutError(e){
+ if(['payment_review','payment_changed','payment_conflict'].includes(e.message))return error('Pagamento em processamento. Consulte o pedido antes de tentar novamente.',409);
+ if(e.message==='provider_timeout')return error('O provedor demorou a responder. Tente novamente para consultar a mesma cobrança.',502);
+ if(e.message==='provider_network')return error('O Worker não conseguiu conectar ao provedor. Tente novamente para consultar a mesma cobrança.',502);
+ if(e.message==='provider_json')return error('O provedor retornou uma resposta inesperada. Consulte a mesma cobrança novamente.',502);
+ if(e.message==='payment_mismatch')return error('O provedor retornou dados diferentes dos esperados. A cobrança não será duplicada.',502);
+ if(e.message==='payment_qr')return error('A cobrança foi localizada, mas o provedor ainda não retornou o QR Code. Tente novamente.',502);
+ if(e.providerStatus){const code=e.providerCode?' · código '+e.providerCode:'';return error('O provedor recusou a operação (HTTP '+e.providerStatus+code+'). Confira a conta e as credenciais.',502);}
+ return error('Não foi possível concluir a operação de pagamento. Tente consultar novamente.',502);
+}
+
 async function checkoutRoutes(r,env,path,method){
  const mpStatus=path.match(/^\/api\/owner\/payments\/([0-9]{1,40})\/status$/);
  const isMp=path===PREFIX+'/payments/create',isPp=path===PREFIX+'/paypal/create',capture=path===PREFIX+'/paypal/capture';
@@ -527,19 +583,35 @@ async function checkoutRoutes(r,env,path,method){
   const quote=isMp?prices.mp:prices.paypal;
   if(isMp?!config.mp:!config.paypal||(config.mode==='sandbox'&&!allow(env).includes(s.user.email.toLowerCase())))return error('Pagamento não configurado para este pedido.',503);
   if(!Number.isFinite(quote.amount)||quote.amount<=0||quote.amount>1000000||(isPp&&!supportedCurrencies.includes(quote.currency)))return error('Valor ou moeda inválido.',400);
+  const existingAttempt=o.payment?.status==='creating';
   const p=await reservePayment(env,r,o,row,provider,config,quote);
   if(p.status==='test_approved')return error('Teste concluído. Nenhum download foi liberado.',409);
-  if(p.status==='pending')return json(makePaymentResponse(p));
+  if(p.status==='pending'){
+   if(isMp&&(!p.pixCopyPaste||!p.pixQrBase64)){
+    const actual=await mpCall(env,'/v1/payments/'+p.mpPaymentId);
+    if(!mpMatches(o,p,actual))throw new Error('payment_mismatch');
+    const tx=actual.point_of_interaction?.transaction_data;
+    const qr=typeof tx?.qr_code_base64==='string'?tx.qr_code_base64.replace(/\s/g,''):'';
+    if(['approved','cancelled','rejected','refunded','charged_back'].includes(actual.status))return json(statusResponse(await syncMp(env,o,actual)));
+    if(!qr||!tx?.qr_code||qr.length>150000||! /^[A-Za-z0-9+/=]+$/.test(qr)||typeof tx.qr_code!=='string'||tx.qr_code.length>4096)throw new Error('payment_qr');
+    const fixed=await updatePayment(env.DB,o.id,p.attempt,x=>{if(x.payment.status!=='pending')return false;x.payment.pixCopyPaste=tx.qr_code;x.payment.pixQrBase64=qr;});return json(makePaymentResponse(fixed.payment));
+   }
+   return json(makePaymentResponse(p));
+  }
   if(p.status!=='creating')return error('Pagamento já concluído.',409);
   let patch;
   try{
   if(isMp){
-   const expiresAt=new Date(p.startedAt+60*60*1000).toISOString();
-   const data=await mpCall(env,'/v1/payments',{method:'POST',headers:{'X-Idempotency-Key':p.attempt},body:JSON.stringify({transaction_amount:p.quote.amount,description:'Pedido '+o.id,payment_method_id:'pix',external_reference:o.id,date_of_expiration:expiresAt,notification_url:new URL(r.url).origin+PREFIX+'/webhooks/mercadopago',payer:{email:s.user.email,identification:{type:'CPF',number:input.cpf}}})});
-   if(!/^\d{1,40}$/.test(String(data.id))||data.external_reference!==o.id||cents(data.transaction_amount)!==cents(p.quote.amount)||data.currency_id!=='BRL'||data.payment_method_id!=='pix')throw new Error('payment_mismatch');
-   const tx=data.point_of_interaction?.transaction_data;
-   if(!tx?.qr_code||!tx.qr_code_base64||! /^[A-Za-z0-9+/=]+$/.test(tx.qr_code_base64)||tx.qr_code_base64.length>150000)throw new Error('payment_qr');
-   patch={mpPaymentId:String(data.id),pixCopyPaste:tx.qr_code,pixQrBase64:tx.qr_code_base64,expiresAt:data.date_of_expiration||expiresAt};
+   // On an uncertain retry, reconcile by external reference before making another POST.
+   let data=existingAttempt?await findMpPayment(env,o,p):null;
+   if(!data){
+    if(Date.now()-p.startedAt>30*60*1000)throw new Error('payment_review');
+    const expiresAt=new Date(p.startedAt+60*60*1000).toISOString();
+    data=await mpCall(env,'/v1/payments',{method:'POST',headers:{'X-Idempotency-Key':p.attempt},body:JSON.stringify({transaction_amount:p.quote.amount,description:'Pedido '+o.id,payment_method_id:'pix',external_reference:o.id,date_of_expiration:expiresAt,notification_url:new URL(r.url).origin+PREFIX+'/webhooks/mercadopago',payer:{email:s.user.email,identification:{type:'CPF',number:input.cpf}}})});
+    if(!mpMatches(o,p,data)&&/^\d{1,40}$/.test(String(data?.id)))data=await mpCall(env,'/v1/payments/'+String(data.id));
+   }
+   const saved=await attachMpPayment(env,o,p,data);
+   return json(saved.payment.status==='pending'?makePaymentResponse(saved.payment):statusResponse(saved));
   }else{
    const url=new URL('/request-detail.html',r.url);url.searchParams.set('id',o.id);
    url.searchParams.set('paypal','cancel');const cancel=url.href;url.searchParams.set('paypal','return');
@@ -550,12 +622,12 @@ async function checkoutRoutes(r,env,path,method){
   }
   }catch(e){
    // A definitive rejection means no charge was created. Ambiguous failures keep the idempotency reservation.
-   if([400,401,403,422].includes(e.providerStatus))await updatePayment(env.DB,o.id,p.attempt,x=>{if(x.payment.status!=='creating')return false;x.payment.status='cancelled';x.payment.live=false;});
+   if(!existingAttempt&&[400,401,403,422].includes(e.providerStatus))await updatePayment(env.DB,o.id,p.attempt,x=>{if(x.payment.status!=='creating')return false;x.payment.status='cancelled';x.payment.live=false;});
    throw e;
   }
   const saved=await updatePayment(env.DB,o.id,p.attempt,x=>{if(x.payment.status!=='creating')return false;Object.assign(x.payment,patch,{status:'pending'});});
   return json(makePaymentResponse(saved.payment));
- }catch(e){return error(['payment_review','payment_changed','payment_conflict'].includes(e.message)?'Pagamento em processamento. Consulte o pedido antes de tentar novamente.':'Não foi possível concluir a operação de pagamento. Tente consultar novamente.',502);}
+ }catch(e){return checkoutError(e);}
 }
 async function webhookRoutes(r,env,path,method){
  const mp=path===PREFIX+'/webhooks/mercadopago',m=path.match(/^\/api\/owner\/webhooks\/paypal\/(sandbox|live)$/);
