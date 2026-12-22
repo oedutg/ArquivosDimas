@@ -605,7 +605,7 @@
                             </div>
                         </div>
 
-                        <!-- Ambiente em operação -->
+                        <!-- Ambiente selecionado -->
                         <div class="mp-settings-card">
                             <div class="detail-list">
                                 <div class="detail-list-item">
@@ -678,16 +678,26 @@
                                     <span class="detail-list-label">Access token</span>
                                     <span class="detail-list-value">
                                         <input class="field field--end-aligned" id="mp-access-token"
-                                            type="password" placeholder="APP_USR-..." autocomplete="off">
+                                            type="password" placeholder="APP_USR-..." autocomplete="new-password" spellcheck="false">
                                     </span>
                                 </div>
                                 <div class="detail-list-item">
                                     <span class="detail-list-label">Public key</span>
                                     <span class="detail-list-value">
                                         <input class="field field--end-aligned" id="mp-public-key"
-                                            placeholder="APP_USR-..." autocomplete="off">
+                                            placeholder="APP_USR-..." autocomplete="off" spellcheck="false">
                                     </span>
                                 </div>
+                                <div class="detail-list-item">
+                                    <span class="detail-list-label">Segredo do webhook</span>
+                                    <span class="detail-list-value"><input class="field field--end-aligned" id="mp-webhook-secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="Opcional"></span>
+                                </div>
+                                <div class="detail-list-item adm-msg-row"><span class="detail-list-label"><span class="adm-amount-msg" id="mp-credential-msg" role="status" aria-live="polite"></span></span></div>
+                                <div class="button-group">
+                                    <button class="action-btn btn-ghost" onclick="removeMpCredentials()">Remover</button>
+                                    <button class="action-btn btn-ghost" onclick="testMpCredentials()">Testar conexão</button>
+                                </div>
+                                <div class="detail-list-item"><span class="detail-list-label text-xs text-secondary">Cadastro de credenciais. Cobranças ainda desativadas.</span></div>
                             </div>
                         </div>
 
@@ -2361,7 +2371,7 @@ function renderPaypalSettings(d) {
     const site = document.getElementById('pp-site-url');
     site.value       = d.site_url || '';
     site.placeholder = location.origin;
-    document.getElementById('pp-webhook-url').textContent = d.webhook_url || '—';
+    document.getElementById('pp-webhook-url').textContent = d.webhook_url || 'Ainda não integrado';
     document.getElementById('pp-updated').textContent =
         d.updated_at ? `${new Date(d.updated_at).toLocaleString('pt-BR')} · ${d.updated_by || ''}` : '—';
 }
@@ -2398,18 +2408,17 @@ async function savePaypalEnv(mode) {
     if (wh) env.webhook_id    = wh;
     if (!Object.keys(env).length) return ppSetMsg(msg, 'Preencha algum campo para salvar.', 'err');
 
-    ppSetMsg(msg, sc ? 'Validando no PayPal...' : 'Salvando...');
+    ppSetMsg(msg, 'Salvando...');
     try {
         const { res, data } = await ppRequest('PUT', '/admin/paypal-settings', { [mode]: env });
         if (!res.ok) return ppSetMsg(msg, data.error || `Erro (HTTP ${res.status})`, 'err');
         renderPaypalSettings(data);                       // também limpa os campos (inclusive o secret)
-        ppSetMsg(msg, data.unchanged ? 'Nada a alterar.' : (sc ? 'Salvo — credenciais validadas no PayPal.' : 'Salvo.'), 'ok');
+        ppSetMsg(msg, data.unchanged ? 'Nada a alterar.' : 'Salvo. Use Testar conexão para validar.', 'ok');
     } catch (e) { ppSetMsg(msg, 'Falha de conexão: ' + e.message, 'err'); }
 }
 
 async function removePaypalEnv(mode) {
     if (!admPp?.[mode]?.configured) return ppSetMsg(`pp-${mode}-msg`, 'Nada configurado neste ambiente.', 'err');
-    if (admPp.mode === mode) return ppSetMsg(`pp-${mode}-msg`, 'Este é o ambiente ativo: alterne para o outro antes de remover.', 'err');
     if (!confirm(`Remover as credenciais do PayPal (${mode})?`)) return;
     try {
         const { res, data } = await ppRequest('PUT', '/admin/paypal-settings', { [mode]: { remove: true } });
@@ -2426,13 +2435,13 @@ async function testPaypal(mode) {
         const { res, data } = await ppRequest('POST', '/admin/paypal-settings/test', { mode });
         if (!res.ok) return ppSetMsg(msg, data.error || `Erro (HTTP ${res.status})`, 'err');
         if (!data.ok) return ppSetMsg(msg, '⚠ ' + data.error, 'err');
-        const parts = ['✓ Credenciais aceitas pelo PayPal'];
+        const parts = ['✓ Credenciais aceitas pelo PayPal', 'Cobranças desativadas'];
         if (data.webhook === 'ok') {
             parts.push(data.missing_events?.length ? `⚠ webhook sem os eventos: ${data.missing_events.join(', ')}` : '✓ webhook encontrado');
         } else if (data.webhook === 'not_found') {
             parts.push(`⚠ Webhook ID não existe no ambiente ${mode} (foi criado no app/ambiente certo?)`);
         } else {
-            parts.push('⚠ sem Webhook ID: o pagamento só é confirmado se o usuário voltar à página');
+            parts.push('⚠ sem Webhook ID');
         }
         ppSetMsg(msg, parts.join(' · '), data.webhook === 'ok' && !data.missing_events?.length ? 'ok' : 'err');
     } catch (e) { ppSetMsg(msg, 'Falha de conexão: ' + e.message, 'err'); }
@@ -2443,15 +2452,15 @@ async function setPaypalMode(mode) {
     if (!admPp[mode].configured) return ppSetMsg('pp-msg', `Configure e salve as credenciais ${mode} antes de ativar.`, 'err');
     const body = { mode };
     if (mode === 'live') {
-        if (!confirm('ATIVAR O MODO LIVE?\n\nA partir de agora os pagamentos serão REAIS, com as credenciais de produção.')) return;
+        if (!confirm('Selecionar credenciais Live?\n\nAs cobranças permanecerão desativadas.')) return;
         if ((prompt('Digite LIVE para confirmar:') || '').trim().toUpperCase() !== 'LIVE') return ppSetMsg('pp-msg', 'Ativação cancelada.', 'err');
         body.confirm_live = true;
-    } else if (!confirm('Voltar para o modo SANDBOX? Novos pagamentos deixarão de ser reais.')) return;
+    } else if (!confirm('Selecionar credenciais Sandbox?')) return;
     try {
         const { res, data } = await ppRequest('PUT', '/admin/paypal-settings', body);
         if (!res.ok) return ppSetMsg('pp-msg', data.error || `Erro (HTTP ${res.status})`, 'err');
         renderPaypalSettings(data);
-        ppSetMsg('pp-msg', `Ambiente ativo: ${mode}. Pagamentos já iniciados continuam no ambiente em que foram criados.`, 'ok');
+        ppSetMsg('pp-msg', `Ambiente selecionado: ${mode}. Cobranças desativadas.`, 'ok');
     } catch (e) { ppSetMsg('pp-msg', 'Falha de conexão: ' + e.message, 'err'); }
 }
 
@@ -2468,6 +2477,7 @@ async function loadMpSettings() {
         document.getElementById('mp-public-key').value   = data.mp_public_key || '';
         // Access token não retorna (segredo); deixa placeholder indicativo
         document.getElementById('mp-access-token').placeholder = data.mp_configured ? '••••••• (configurado)' : 'APP_USR-...';
+        document.getElementById('mp-webhook-secret').placeholder = data.mp_webhook_configured ? '••••••• (configurado)' : 'Opcional';
 
         const dot = document.getElementById('mp-status-dot');
         dot.className = 'mp-status-dot ' + (data.mp_configured ? 'ok' : 'err');
@@ -2482,6 +2492,8 @@ async function loadMpSettings() {
 async function saveMpSettings() {
     const body = {};
     const at = document.getElementById('mp-access-token').value.trim();
+    const ws = document.getElementById('mp-webhook-secret').value.trim();
+    if (ws) body.mp_webhook_secret = ws;
     const pk = document.getElementById('mp-public-key').value.trim();
     const ba = document.getElementById('mp-base-amount').value;
     const fp = document.getElementById('mp-fee-percent').value;
@@ -2505,6 +2517,8 @@ async function saveMpSettings() {
             msg.classList.remove('is-hidden');
             msg.innerHTML = `<span class="status-pill status-pill--success"><i></i>Configurações salvas. Valor total: R$ ${(data.total_amount||0).toFixed(2).replace('.',',')}</span>`;
             document.getElementById('mp-access-token').value = '';
+            document.getElementById('mp-webhook-secret').value = '';
+            ppSetMsg('mp-credential-msg', 'Configurações salvas. Teste a conexão.', 'ok');
             loadMpSettings();
         } else {
             msg.classList.remove('is-hidden');
@@ -2516,6 +2530,26 @@ async function saveMpSettings() {
     }
 }
 
+async function testMpCredentials() {
+    ppSetMsg('mp-credential-msg', 'Testando...');
+    try {
+        const res = await admFetch(`${ADM_CFG.paymentsBase}/admin/payment-settings/test`, {method:'POST'});
+        const data = await res.json();
+        ppSetMsg('mp-credential-msg', res.ok && data.ok ? 'Access Token aceito. Cobranças desativadas.' : (data.error || 'Falha no teste.'), res.ok && data.ok ? 'ok' : 'err');
+    } catch { ppSetMsg('mp-credential-msg', 'Falha de conexão.', 'err'); }
+}
+async function removeMpCredentials() {
+    if (!confirm('Remover as credenciais do Mercado Pago?')) return;
+    try {
+        const res = await admFetch(`${ADM_CFG.paymentsBase}/admin/payment-settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({remove_credentials:true})});
+        const data = await res.json();
+        if (!res.ok) return ppSetMsg('mp-credential-msg',data.error || 'Falha ao remover.', 'err');
+        document.getElementById('mp-access-token').value = '';
+        document.getElementById('mp-webhook-secret').value = '';
+        await loadMpSettings();
+        ppSetMsg('mp-credential-msg','Credenciais removidas.','ok');
+    } catch { ppSetMsg('mp-credential-msg','Falha de conexão.','err'); }
+}
 // Total (valor base com a taxa embutida) das configurações: p = 'mp' (Pix) ou 'ext' (PayPal)
 function recalcSettingsTotal(p) {
     const val  = id => document.getElementById(id)?.value || '';

@@ -260,37 +260,138 @@ function pricingInput(input){
  }
  return out;
 }
-async function adminSettings(r,env,path,method){
+
+const paymentModes=['sandbox','live'];
+const paymentEncoder=new TextEncoder();
+const validObject=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+const encodeBytes=x=>btoa(String.fromCharCode(...new Uint8Array(x)));
+const credentialSlot=slot=>'payment_credentials_v1_'+slot;
+async function paymentKey(env){
+ const s=env.PAYMENT_CREDENTIALS_KEY;
+ if(typeof s!=='string'||! /^[a-f0-9]{64}$/.test(s))throw new Error('Armazenamento seguro de credenciais indisponível.');
+ return crypto.subtle.importKey('raw',Uint8Array.from(s.match(/../g),x=>parseInt(x,16)),'AES-GCM',false,['encrypt','decrypt']);
+}
+const paymentAlg=(slot,iv)=>({name:'AES-GCM',iv,additionalData:paymentEncoder.encode(credentialSlot(slot))});
+async function readPaymentCredentials(env,slot){
+ const row=await setting(env.DB,credentialSlot(slot),{});
+ if(!row.ciphertext)return {};
+ try{
+  const plain=await crypto.subtle.decrypt(paymentAlg(slot,decode(row.iv)),await paymentKey(env),decode(row.ciphertext));
+  return JSON.parse(new TextDecoder().decode(plain));
+ }catch{throw new Error('Não foi possível acessar as credenciais protegidas.');}
+}
+function settingStatement(db,key,data){return db.prepare('INSERT INTO owner_admin_settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').bind(key,JSON.stringify(data));}
+async function encryptedPaymentStatement(env,slot,data){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const ciphertext=await crypto.subtle.encrypt(paymentAlg(slot,iv),await paymentKey(env),paymentEncoder.encode(JSON.stringify(data)));
+ return settingStatement(env.DB,credentialSlot(slot),{iv:encodeBytes(iv),ciphertext:encodeBytes(ciphertext)});
+}
+function credentialValue(x){
+ if(typeof x!=='string'||! /^[!-~]{1,1024}$/.test(x.trim()))throw new Error('Formato de credencial inválido.');
+ return x.trim();
+}
+function credentialPatch(old,input,fields){
+ if(!validObject(input)||Object.keys(input).some(k=>!fields.includes(k)))throw new Error('Campos de credencial inválidos.');
+ const next={...old};
+ for(const k of fields)if(k in input)next[k]=credentialValue(input[k]);
+ return next;
+}
+const maskPayment=x=>x?'••••'+x.slice(-4):'';
+const paypalMeta=x=>({configured:!!(x.client_id&&x.client_secret),client_id_masked:maskPayment(x.client_id),webhook_id_set:!!x.webhook_id,webhook_id_masked:maskPayment(x.webhook_id)});
+async function paypalView(env,site,stored){
+ return {mode:paymentModes.includes(site.mode)?site.mode:'sandbox',site_url:site.site_url,webhook_url:'',updated_at:site.updated_at||null,updated_by:site.updated_by||'',payments_enabled:false,sandbox:paypalMeta(stored.sandbox),live:paypalMeta(stored.live)};
+}
+async function testPaymentConnection(env,slot){
+ const x=await readPaymentCredentials(env,slot);
+ if(slot==='mp'){
+  if(!x.mp_access_token)return error('Salve o Access Token primeiro.',400);
+  const res=await fetch('https://api.mercadolibre.com/users/me',{headers:{Authorization:'Bearer '+x.mp_access_token},redirect:'error',signal:AbortSignal.timeout(10000)});
+  return res.ok?json({ok:true}):error('O Mercado Pago não aceitou a credencial ou está indisponível.',422);
+ }
+ if(!x.client_id||!x.client_secret)return error('Salve as credenciais deste ambiente primeiro.',400);
+ const host=slot==='sandbox'?'https://api-m.sandbox.paypal.com':'https://api-m.paypal.com';
+ const token=await fetch(host+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+btoa(x.client_id+':'+x.client_secret),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',redirect:'error',signal:AbortSignal.timeout(10000)});
+ if(!token.ok)return error('O PayPal não aceitou as credenciais ou está indisponível.',422);
+ const access=(await token.json()).access_token;
+ if(!access)return error('Resposta de autenticação PayPal inválida.',502);
+ if(!x.webhook_id)return json({ok:true,webhook:'not_set'});
+ const wh=await fetch(host+'/v1/notifications/webhooks/'+encodeURIComponent(x.webhook_id),{headers:{Authorization:'Bearer '+access},redirect:'error',signal:AbortSignal.timeout(10000)});
+ if(wh.status===404)return json({ok:true,webhook:'not_found'});
+ if(!wh.ok)return error('Credenciais aceitas, mas não foi possível consultar o webhook.',502);
+ const events=(await wh.json()).event_types||[];
+ const names=events.map(e=>e.name);
+ return json({ok:true,webhook:'ok',missing_events:names.includes('*')?[]:['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED'].filter(n=>!names.includes(n))});
+}
+
+async function adminSettings(r,env,path,method,session){
  const db=env.DB;
  const map={[PREFIX+'/admin/payment-settings']:'mp',[PREFIX+'/admin/external-settings']:'paypal'};
  if(map[path]){
   const key=map[path],prev=await setting(db,key,settingsDefaults[key]);
-  const result=v=>({...v,total_amount:grossAmount(v.base_amount,v.fee_percent),...(key==='mp'?{mp_public_key:v.mp_public_key||'',mp_configured:false}:{})});
+  let cred=key==='mp'?await readPaymentCredentials(env,'mp'):{};
+  const result=v=>({...v,total_amount:grossAmount(v.base_amount,v.fee_percent),...(key==='mp'?{mp_public_key:v.mp_public_key||'',mp_configured:!!(cred.mp_access_token&&v.mp_public_key),mp_webhook_configured:!!cred.mp_webhook_secret,payments_enabled:false}:{})});
   if(method==='GET')return json(result(prev));
   if(method!=='PUT')return error('Método inválido.',405);
   try{
-   const x=await body(r);if(!x||typeof x!=='object'||Array.isArray(x))throw Error('Dados inválidos.');
-   if(x.mp_access_token)return error('Cadastre o Access Token como secret do Worker. A integração de pagamentos ainda não está ativa.',501);
+   const x=await body(r);if(!validObject(x))throw Error('Dados inválidos.');
+   if(Object.keys(x).some(k=>!(key==='mp'?['base_amount','fee_percent','mp_public_key','mp_access_token','mp_webhook_secret','remove_credentials']:['base_amount','fee_percent','currency']).includes(k)))throw Error('Campos inválidos.');
    if('base_amount'in x)prev.base_amount=monetary(x.base_amount);
    if('fee_percent'in x){prev.fee_percent=monetary(x.fee_percent);if(prev.fee_percent>=100)throw Error('A taxa deve ser menor que 100%.');}
    if('currency'in x&&key==='paypal')prev.currency=currencyCode(x.currency);
-   if('mp_public_key'in x&&key==='mp')prev.mp_public_key=clean(x.mp_public_key,300);
-   await saveSetting(db,key,prev);return json({success:true,...result(prev)});
-  }catch(e){return error(e.message,400);}
+   const stmts=[];
+   if(key==='mp'){
+    if(x.remove_credentials===true){
+     if('mp_access_token'in x||'mp_public_key'in x||'mp_webhook_secret'in x)throw Error('Remova ou substitua as credenciais, não ambos.');
+     cred={};prev.mp_public_key='';
+     stmts.push(db.prepare('DELETE FROM owner_admin_settings WHERE key=?').bind(credentialSlot('mp')));
+    }else{
+     if('mp_public_key'in x)prev.mp_public_key=credentialValue(x.mp_public_key);
+     const patch=Object.fromEntries(['mp_access_token','mp_webhook_secret'].filter(k=>k in x).map(k=>[k,x[k]]));
+     if(Object.keys(patch).length){cred=credentialPatch(cred,patch,['mp_access_token','mp_webhook_secret']);stmts.push(await encryptedPaymentStatement(env,'mp',cred));}
+    }
+   }
+   stmts.push(settingStatement(db,key,prev));
+   await db.batch(stmts);return json({success:true,...result(prev)});
+  }catch(e){return error(e instanceof SyntaxError?'JSON inválido.':e.message,400);}
+ }
+ if(path===PREFIX+'/admin/payment-settings/test'||path===PREFIX+'/admin/paypal-settings/test'){
+  if(method!=='POST')return error('Método inválido.',405);
+  try{
+   const slot=path.endsWith('/paypal-settings/test')?(await body(r))?.mode:'mp';
+   if(slot!=='mp'&&!paymentModes.includes(slot))return error('Ambiente inválido.',400);
+   if(path.endsWith('/paypal-settings/test')&&slot==='mp')return error('Ambiente inválido.',400);
+   return await testPaymentConnection(env,slot);
+  }catch{return error('Não foi possível testar a conexão com o provedor.',502);}
  }
  if(path===PREFIX+'/admin/paypal-settings'){
   const origin=new URL(r.url).origin;
-  const old=await setting(db,'paypal_site',{site_url:origin});
-  const disabled={configured:false,client_id_masked:'',webhook_id_set:false,webhook_id_masked:''};
-  const view={mode:'sandbox',sandbox:disabled,live:disabled,site_url:old.site_url,webhook_url:'',updated_at:old.updated_at||null};
-  if(method==='GET')return json(view);
+  const site=await setting(db,'paypal_site',{site_url:origin,mode:'sandbox'});
+  const stored={sandbox:await readPaymentCredentials(env,'sandbox'),live:await readPaymentCredentials(env,'live')};
+  if(method==='GET')return json(await paypalView(env,site,stored));
   if(method!=='PUT')return error('Método inválido.',405);
-  try{const x=await body(r);if(!x||typeof x!=='object'||Object.keys(x).some(k=>k!=='site_url'))return error('As credenciais e o ambiente PayPal ainda precisam ser integrados. Não envie segredos pelo painel.',501);
-   if(new URL(x.site_url).origin!==origin||x.site_url.replace(/\/$/,'')!==origin)throw Error('Use a origem deste site.');
-   const updated_at=new Date().toISOString();await saveSetting(db,'paypal_site',{site_url:origin,updated_at});return json({...view,site_url:origin,updated_at});
-  }catch(e){return error(e.message,400);}
+  try{
+   const x=await body(r);if(!validObject(x)||Object.keys(x).some(k=>!['site_url','mode','confirm_live','sandbox','live'].includes(k)))throw Error('Dados inválidos.');
+   const stmts=[];
+   if('site_url'in x){if(typeof x.site_url!=='string'||x.site_url.replace(/\/$/,'')!==origin)throw Error('Use a origem deste site.');site.site_url=origin;}
+   for(const m of paymentModes)if(m in x){
+    if(validObject(x[m])&&x[m].remove===true&&Object.keys(x[m]).length===1){
+     stored[m]={};stmts.push(db.prepare('DELETE FROM owner_admin_settings WHERE key=?').bind(credentialSlot(m)));
+    }else{
+     stored[m]=credentialPatch(stored[m],x[m],['client_id','client_secret','webhook_id']);
+     if(!stored[m].client_id||!stored[m].client_secret)throw Error('Informe o Client ID e Client Secret.');
+     stmts.push(await encryptedPaymentStatement(env,m,stored[m]));
+    }
+   }
+   if('mode'in x){
+    if(!paymentModes.includes(x.mode)||!paypalMeta(stored[x.mode]).configured)throw Error('Configure as credenciais do ambiente primeiro.');
+    if(x.mode==='live'&&x.confirm_live!==true)throw Error('Confirme a seleção do ambiente Live.');
+    site.mode=x.mode;
+   }
+   site.updated_at=new Date().toISOString();site.updated_by=session.email;
+   stmts.push(settingStatement(db,'paypal_site',site));await db.batch(stmts);
+   return json(await paypalView(env,site,stored));
+  }catch(e){return error(e instanceof SyntaxError?'JSON inválido.':e.message,400);}
  }
- if(path===PREFIX+'/admin/paypal-settings/test')return error('PayPal ainda não configurado.',503);
  const m=path.match(/^\/api\/owner\/admin\/user-pricing(?:\/([^/]+))?$/);
  if(m){
   const global=await pricingGlobals(db);
@@ -400,7 +501,7 @@ export default {async fetch(request,env){
   if(method!=='GET' && request.headers.get('Origin')!==u.origin)return error('Origem não autorizada.',403);
   if(!env.DB || !env.GOOGLE_CLIENT_ID || !allow(env).length)return error('Administração ainda não configurada.',503);
   try{
-    if(path===PREFIX+'/health'&&method==='GET')return json({mercadopago:'não configurado',paypal:'não configurado',timestamp:new Date().toISOString()});
+    if(path===PREFIX+'/health'&&method==='GET')return json({mercadopago:'cobranças desativadas',paypal:'cobranças desativadas',timestamp:new Date().toISOString()});
     const siteAuthResponse=await siteAuth(request,env,path,method);if(siteAuthResponse)return siteAuthResponse;
     const delivery=await downloadRequest(request,env,path,method);if(delivery)return delivery;
     const ordersResponse=await publicOrders(request,env,path,method);if(ordersResponse)return ordersResponse;
@@ -450,7 +551,7 @@ export default {async fetch(request,env){
     const session=await currentSession(request,env);
     if(!session)return error('Faça login para continuar.',401);
     const logsResponse=await adminDownloads(request,env,path,method);if(logsResponse)return logsResponse;
-    const settingsResponse=await adminSettings(request,env,path,method);if(settingsResponse)return settingsResponse;
+    const settingsResponse=await adminSettings(request,env,path,method,session);if(settingsResponse)return settingsResponse;
     const adminOrderResponse=await adminOrders(request,env,path,method);if(adminOrderResponse)return adminOrderResponse;
     const adminContent=await contentRoutes(request,env,path,method,true);if(adminContent)return adminContent;
     if(path===PREFIX+'/session' && method==='GET'){const p=await env.DB.prepare('SELECT name,picture FROM owner_admin_profiles WHERE email=?').bind(session.email).first();return json({email:session.email,name:p?.name||session.email,picture:p?.picture||''});}
