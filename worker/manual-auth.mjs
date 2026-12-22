@@ -1,0 +1,57 @@
+// Separate visitor identities. Never grant administrative privileges from a supplied email.
+const HOST='arquivosdimas.ribeiroarthurdimas.workers.dev';
+const SITEKEY='0x4AAAAAAG9HT0F8aUfffn7P';
+const enc=new TextEncoder(), now=()=>Math.floor(Date.now()/1000);
+const hex=v=>Array.from(new Uint8Array(v),b=>b.toString(16).padStart(2,'0')).join('');
+const bytes=v=>Uint8Array.from(v.match(/../g)||[],x=>parseInt(x,16));
+const random=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
+const digest=async v=>hex(await crypto.subtle.digest('SHA-256',enc.encode(v)));
+const fail=(error,status=400)=>Response.json({error},{status,headers:{'Cache-Control':'no-store'}});
+export function manualConfig(env){return {manual:!!(env.TURNSTILE_SECRET&&/^[0-9a-f]{64}$/.test(env.PASSWORD_PEPPER||'')),sitekey:SITEKEY};}
+async function keyed(env,value){const key=await crypto.subtle.importKey('raw',bytes(env.PASSWORD_PEPPER),{name:'HMAC',hash:'SHA-256'},false,['sign']);return new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(value)));}
+async function passwordHash(env,password,salt){
+ // Version 1: HMAC pepper in Worker secret + unique 256-bit salt + PBKDF2-SHA256 (Workers maximum 100k).
+ const material=await keyed(env,'password:v1:'+password);
+ const key=await crypto.subtle.importKey('raw',material,'PBKDF2',false,['deriveBits']);
+ return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:bytes(salt),iterations:100000},key,256));
+}
+function equal(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==64||b.length!==64)return false;let diff=0;for(let i=0;i<64;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
+async function limit(db,key,max,window=900){
+ const t=now();const r=await db.prepare('INSERT INTO owner_auth_limits(key,hits,expires_at) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN expires_at<=? THEN 1 ELSE hits+1 END,expires_at=CASE WHEN expires_at<=? THEN excluded.expires_at ELSE expires_at END WHERE expires_at<=? OR hits<?').bind(key,t+window,t,t,t,max).run();return !!r.meta.changes;
+}
+async function captcha(r,env,token,action){
+ if(typeof token!=='string'||!token||token.length>2048||new URL(r.url).hostname!==HOST)return false;
+ try{const q=new URLSearchParams({secret:env.TURNSTILE_SECRET,response:token});const ip=r.headers.get('CF-Connecting-IP');if(ip)q.set('remoteip',ip);
+ const res=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:q,redirect:'error',signal:AbortSignal.timeout(10000)});
+ if(!res.ok)return false;const v=await res.json();if(v.success!==true||v.hostname!==HOST||v.action!==action)return false;
+ const used=await env.DB.prepare('INSERT OR IGNORE INTO owner_login_challenges(nonce_hash,expires_at) VALUES(?,?)').bind(await digest('captcha:'+token),now()+600).run();return !!used.meta.changes;
+ }catch{return false;}
+}
+export async function manualRoutes(r,env,path,method,readBody,createSession){
+ const action=path==='/api/owner/site/password/signup'?'signup':path==='/api/owner/site/password/login'?'login':null;
+ if(!action)return null;
+ if(method!=='POST')return fail('Método inválido.',405);
+ if(!manualConfig(env).manual)return fail('Login por senha ainda indisponível.',503);
+ let data;try{data=await readBody(r);}catch{return fail('Solicitação inválida.');}
+ const email=typeof data?.email==='string'?data.email.trim().toLowerCase():'', password=data?.password, name=typeof data?.name==='string'?data.name.trim():'';
+ if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||typeof password!=='string'||password.length<1||enc.encode(password).length>512)return fail('Informe um e-mail e uma senha válidos.');
+ if(action==='signup'&&(password.length<15||password.length>128||password!==data.confirm||!name||name.length>120))return fail('Informe seu nome e confirme uma senha de 15 a 128 caracteres.');
+ const db=env.DB,ip=r.headers.get('CF-Connecting-IP')||'unknown';
+ const ipKey=hex(await keyed(env,'rate:ip:'+ip)),emailKey=hex(await keyed(env,'rate:email:'+email));
+ if(!await limit(db,ipKey,30))return fail('Muitas tentativas. Aguarde alguns minutos.',429);
+ if(!await captcha(r,env,data.captcha,action))return fail('CAPTCHA inválido ou expirado. Tente novamente.',403);
+ if(!await limit(db,emailKey,10))return fail('Muitas tentativas. Aguarde alguns minutos.',429);
+ await db.batch([db.prepare('DELETE FROM owner_auth_limits WHERE expires_at<=?').bind(now()),db.prepare('DELETE FROM owner_login_challenges WHERE expires_at<=?').bind(now())]);
+ let row=await db.prepare('SELECT id,email,name,salt,password_hash,hash_version FROM owner_site_accounts WHERE email=? COLLATE NOCASE').bind(email).first();
+ if(action==='signup'){
+  const salt=random(),password_hash=await passwordHash(env,password,salt),id=crypto.randomUUID();
+  const created=await db.prepare('INSERT OR IGNORE INTO owner_site_accounts(id,email,name,salt,password_hash,hash_version,created_at) VALUES(?,?,?,?,?,1,?)').bind(id,email,name,salt,password_hash,now()).run();
+  if(!created.meta.changes)return fail('Não foi possível cadastrar. Se já possui conta, entre com sua senha.',409);
+  row={id,email,name};
+ }else{
+  const actual=await passwordHash(env,password,row?.salt||'0'.repeat(64));
+  if(!row||row.hash_version!==1||!equal(actual,row.password_hash))return fail('E-mail ou senha inválidos.',401);
+ }
+ const session=await createSession({sub:'manual:'+row.id,user:{email:row.email,name:row.name,picture:'',provider:'manual',isAdmin:false,emailVerified:false}});
+ return Response.json(session.data,{headers:{'Cache-Control':'no-store','Set-Cookie':session.cookie}});
+}

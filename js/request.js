@@ -559,7 +559,7 @@ const RequestModule = (() => {
     async function _loginGoogle() {
         await Auth.site.login({
             onSuccess: profile => {
-                user = { ...profile, provider: Auth.site.user?.provider || 'google' };
+                user = { ...profile, provider: profile.provider || 'google' };
                 _renderContactStep();
             },
             onError: message => Utils.showNotification(message || 'Erro ao autenticar com Google', 'error'),

@@ -5,13 +5,49 @@ const Auth = (() => {
  let user=null,expiresAt=0,checking=false,initialized=false;
  const preparing=new WeakSet();
  let providersPromise;
- async function renderProviders(button){
+ async function turnstileReady(){
+  if(window.turnstile?.render)return;
+  let s=[...document.scripts].find(s=>s.src.startsWith('https://challenges.cloudflare.com/turnstile/v0/api.js'));
+  if(!s){s=document.createElement('script');s.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';s.async=true;s.defer=true;document.head.append(s);}
+  for(let i=0;i<75;i++){if(window.turnstile?.render)return;await new Promise(r=>setTimeout(r,200));}
+  throw Error('O CAPTCHA não carregou. Tente novamente.');
+ }
+ async function renderProviders(button,onSuccess,onError){
   try{
-   const cfg=await (providersPromise ||= request('/site/providers').catch(()=>{providersPromise=null;return {};}));if(!button.isConnected||button.parentElement.querySelector('.site-extra-providers'))return;
-   const wrap=document.createElement('div');wrap.className='site-extra-providers';wrap.style.cssText='display:grid;gap:8px;max-width:320px;width:100%;margin:8px auto 0';
-   for(const [key,label] of [['microsoft','Microsoft'],['apple','Apple']]){if(!cfg[key])continue;const b=document.createElement('button');b.type='button';b.className='om-oauth-btn om-google';b.style.cssText='display:flex;justify-content:center;align-items:center;gap:10px;width:100%;min-height:44px;box-sizing:border-box;margin:0';b.textContent=(document.documentElement.lang.startsWith('en')?'Continue with ':'Continuar com ')+label;if(key==='microsoft'){const mark=document.createElement('span');mark.setAttribute('aria-hidden','true');mark.style.cssText='width:18px;height:18px;display:grid;grid-template-columns:repeat(2,1fr);gap:2px;flex-shrink:0';for(const color of ['#f25022','#7fba00','#00a4ef','#ffb900']){const square=document.createElement('span');square.style.backgroundColor=color;mark.append(square);}b.prepend(mark);}b.onclick=()=>{const q=new URLSearchParams({return:location.pathname+location.search+location.hash});location.assign(base+'/site/oauth/'+key+'/start?'+q);};wrap.append(b);}
-   if(wrap.childElementCount)button.after(wrap);
-  }catch{}
+   const cfg=await (providersPromise ||= request('/site/providers').catch(()=>{providersPromise=null;return {};}));if(!cfg.manual||!cfg.sitekey||!button.isConnected||button.parentElement.querySelector('.site-extra-providers'))return;
+   const wrap=document.createElement('div');wrap.className='site-extra-providers';wrap.style.cssText='display:grid;gap:12px;max-width:380px;width:100%;margin:12px auto 0;text-align:left;box-sizing:border-box';
+   const open=document.createElement('button');open.type='button';open.className='om-oauth-btn om-google';open.style.cssText='width:100%;justify-content:center;min-height:44px;margin:0';open.textContent='Entrar com e-mail e senha';wrap.append(open);button.after(wrap);
+   let widget=null,mode='login',generation=0,busy=false,token='',form;
+   function removeWidget(){if(widget!==null){try{window.turnstile?.remove(widget);}catch{}widget=null;}token='';}
+   function labelField(label,name,type,autocomplete,min=0){const l=document.createElement('label');l.style.cssText='display:grid;gap:5px;font-size:.85rem;font-weight:500;min-width:0';l.textContent=label;const i=document.createElement('input');i.name=name;i.type=type;i.autocomplete=autocomplete;i.required=true;if(min)i.minLength=min;i.maxLength=type==='password'?128:name==='email'?254:120;i.style.cssText='box-sizing:border-box;width:100%;min-width:0;min-height:44px;border-radius:9px;border:1px solid rgba(128,128,128,.36);background:rgba(128,128,128,.12);color:inherit;padding:10px 12px;font:inherit';l.append(i);form.append(l);return i;}
+   async function render(){
+    const version=++generation;removeWidget();form?.remove();open.hidden=true;
+    form=document.createElement('form');form.style.cssText='display:grid;gap:12px;padding:14px;background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.25);border-radius:13px;box-sizing:border-box;width:100%;min-width:0';wrap.append(form);
+    const h=document.createElement('strong');h.textContent=mode==='signup'?'Criar conta':'Entrar na sua conta';form.append(h);
+    if(mode==='signup')labelField('Nome','name','text','name');
+    labelField('E-mail','email','email','email');labelField('Senha','password','password',mode==='signup'?'new-password':'current-password',mode==='signup'?15:0);
+    if(mode==='signup'){labelField('Confirmar senha','confirm','password','new-password',15);const tip=document.createElement('small');tip.style.opacity='.72';tip.textContent='Use pelo menos 15 caracteres. Guarde sua senha: a recuperação por e-mail ainda não está disponível.';form.append(tip);}
+    const host=document.createElement('div');host.style.cssText='display:flex;justify-content:center;min-width:0;width:100%;overflow:visible';form.append(host);
+    const status=document.createElement('div');status.setAttribute('role','status');status.style.cssText='font-size:.8rem;line-height:1.35;color:#ff9999';form.append(status);
+    const submit=document.createElement('button');submit.type='submit';submit.className='om-oauth-btn om-google';submit.style.cssText='width:100%;min-height:44px;justify-content:center;margin:0';submit.textContent=mode==='signup'?'Criar conta':'Entrar';submit.disabled=true;form.append(submit);
+    const switchMode=document.createElement('button');switchMode.type='button';switchMode.style.cssText='border:0;background:none;color:inherit;text-decoration:underline;font:inherit;font-size:.85rem;padding:8px;cursor:pointer';switchMode.textContent=mode==='signup'?'Já tenho uma conta':'Criar uma conta';form.append(switchMode);
+    switchMode.onclick=()=>{if(!busy){mode=mode==='signup'?'login':'signup';void render();}};
+    async function renderCaptcha(){
+     try{await turnstileReady();if(generation!==version||!host.isConnected)return;widget=window.turnstile.render(host,{sitekey:cfg.sitekey,action:mode,theme:'auto',size:host.clientWidth<300?'compact':'flexible',callback:v=>{if(version!==generation)return;token=v;submit.disabled=busy;status.textContent='';},'expired-callback':()=>{if(version!==generation)return;token='';submit.disabled=true;status.textContent='CAPTCHA expirado. Tente novamente.';window.turnstile.reset(widget);},'error-callback':()=>{if(version!==generation)return;token='';submit.disabled=true;status.textContent='Falha ao carregar o CAPTCHA. Recarregue a página.';}});}
+     catch(e){status.textContent=e.message;}
+    }
+    form.onsubmit=async e=>{
+     e.preventDefault();if(busy||!token)return;
+     const data=Object.fromEntries(new FormData(form));if(mode==='signup'&&data.password!==data.confirm){status.textContent='As senhas precisam ser iguais.';return;}
+     data.captcha=token;busy=true;submit.disabled=true;switchMode.disabled=true;status.textContent='';try{
+      const d=await request('/site/password/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});removeWidget();form.reset();save(d);initialized=true;changed();onSuccess?.(user,d);
+     }catch(err){status.textContent=err.message;token='';try{window.turnstile.reset(widget);}catch{}}
+     finally{busy=false;switchMode.disabled=false;submit.disabled=!token;}
+    };
+    void renderCaptcha();
+   }
+   open.onclick=()=>void render();
+  }catch(e){onError?.(e.message);}
  }
  try{localStorage.removeItem('rq_token');localStorage.removeItem('rq_user');localStorage.removeItem('adm_token');localStorage.removeItem('adm_user');}catch{}
  const notify=message=>typeof Utils!=='undefined'&&Utils.showNotification?Utils.showNotification(message,'error'):console.warn(message);
@@ -48,7 +84,7 @@ const Auth = (() => {
    const fail=onError||notify;
    const button=['om-login-google','rq-login-google','rd-login-google'].map(id=>document.getElementById(id)).find(el=>el&&el.getClientRects().length);
    if(!button){fail('Botão de login indisponível. Atualize a página.');return;}
-   void renderProviders(button);
+   void renderProviders(button,onSuccess,onError);
    if(preparing.has(button))return;preparing.add(button);
    button.disabled=true;
    try{
