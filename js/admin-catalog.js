@@ -40,10 +40,10 @@ const AdminCatalog=(()=>{
   d.addEventListener('toggle',()=>{if(!d.isConnected)return;if(!d.open&&editing instanceof HTMLElement&&d.contains(editing)){d.open=true;return;}if(d.open)openSections.add(key);else openSections.delete(key);});
   return content;
  }
- async function api(path='',options={}){const r=await admFetch(base+path,options),d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível carregar o acervo.');return d;}
+ async function api(path='',options={}){const r=await admFetch(base+path,options),d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Não foi possível carregar o acervo.'),{existing_id:d.existing_id});return d;}
  function message(s){$('cat-message').textContent=s;}
  async function load(p=1){
-  page=p;game=null;editing=null;openSections.clear();$('cat-editor').hidden=true;$('cat-list').hidden=false;message('Carregando…');
+  page=p;game=null;editing=null;openSections.clear();$('cat-editor').hidden=true;$('cat-create').hidden=true;$('cat-list').hidden=false;message('Carregando…');
   try{const q=new URLSearchParams({page,max_items:20,q:$('cat-search').value}),d=await api('?'+q);total=d.pagination.total_pages;
    $('cat-results').innerHTML=d.data.map(g=>'<button type="button" class="cat-match" data-game="'+esc(g.id)+'">'+matchMarkup(g,g.sources||[])+'</button>').join('')||'<p class="cat-empty">Nenhum jogo encontrado.</p>';logos($('cat-results'));
    $('cat-results').querySelectorAll('[data-game]').forEach(b=>b.onclick=()=>open(b.dataset.game));
@@ -53,9 +53,9 @@ const AdminCatalog=(()=>{
  }
  async function open(id){
   message('Carregando jogo…');
-  try{const d=await api('/'+encodeURIComponent(id));const isDifferent=game?.id!==d.game.id;if(isDifferent)openSections.clear();game=d.game;editing=null;$('cat-list').hidden=true;$('cat-editor').hidden=false;
+  try{const d=await api('/'+encodeURIComponent(id));const isDifferent=game?.id!==d.game.id;if(isDifferent)openSections.clear();game=d.game;editing=null;$('cat-list').hidden=true;$('cat-create').hidden=true;$('cat-editor').hidden=false;
    const meta=metaOf(game);$('cat-match-detail').innerHTML=matchMarkup(game,d.sources||[],true);logos($('cat-match-detail'));
-   message(meta.external_id?'Informações cruzadas com a API.':'Dados da planilha.');
+   message(meta.external_id?'Informações cruzadas com a API.':meta.created_manually?'Cadastro manual.':'Dados da planilha.');
    const box=$('cat-sources');box.replaceChildren();
    const g=group('Informações do jogo',box,'match');
    for(const [key,label,type] of [['home','Mandante'],['away','Visitante'],['home_goals','Gols do mandante','number'],['away_goals','Gols do visitante','number'],['competition','Campeonato'],['phase','Fase / rodada'],['date','Data','date']]){
@@ -123,7 +123,46 @@ const AdminCatalog=(()=>{
   try{await api('/'+game.id+'/enrich',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({external_id:''})});await open(game.id);message('Informações cruzadas. Fontes próprias preservadas.');}
   catch(e){message(e.message);}finally{editing=null;}
  }
+
+ function createView(mode='manual',selected=null){
+  game=null;editing=null;openSections.clear();$('cat-list').hidden=true;$('cat-editor').hidden=true;const root=$('cat-create');root.hidden=false;root.replaceChildren();message('Nova partida');
+  const back=button('‹ Voltar ao acervo');back.onclick=()=>load(page);root.append(back);
+  const modes=document.createElement('div');modes.className='cat-create-actions';
+  for(const [key,label] of [['manual','Cadastro manual'],['api','Buscar na API']]){const b=button(label,mode===key?'btn-primary':'btn-ghost');b.onclick=()=>createView(key);modes.append(b);}root.append(modes);
+  function addField(f,k,label,type,value,required=false,readonly=false){
+   const l=document.createElement('label');l.className='cat-field';l.textContent=label;const i=inputFor(type,value);i.name=k;i.required=required;i.readOnly=readonly;if(type==='number')i.max='999';l.append(i);f.append(l);return i;
+  }
+  if(mode==='api'&&!selected){
+   const c=card('Localizar partida',root),f=document.createElement('form');c.append(f);
+   addField(f,'team','Nome do time','text','',true);addField(f,'date','Data (opcional)','date','');addField(f,'competition','Campeonato (opcional)','text','');
+   note(f,'A busca usa a API de informações existente. Fontes e links externos não serão importados.');
+   const b=button('Buscar partidas','btn-primary');b.type='submit';f.append(b);const results=document.createElement('div');results.className='cat-create-results';c.append(results);
+   async function search(p=1){
+    b.disabled=true;results.replaceChildren();message('Consultando API…');
+    try{const q=new URLSearchParams(new FormData(f));q.set('page',p);const d=await api('/search-external?'+q);if(!root.isConnected||root.hidden||!c.isConnected)return;
+     message('Busca concluída.');if(!d.data.length)note(results,'Nenhuma partida nesta página. Tente outro nome ou avance a página.');
+     for(const x of d.data){const b=button('');b.className='cat-match';b.innerHTML=matchMarkup({...x,metadata:JSON.stringify(x)},[]);b.onclick=()=>createView('api',x);results.append(b);}logos(results);
+     const nav=document.createElement('div');nav.className='cat-create-actions';const prev=button('‹ Anterior'),next=button('Próxima ›');prev.disabled=p<=1;next.disabled=p>=d.pagination.total_pages;prev.onclick=()=>search(p-1);next.onclick=()=>search(p+1);nav.append(prev,next);results.append(nav);
+    }catch(e){message(e.message);note(results,e.message);}finally{b.disabled=false;}
+   }
+   f.onsubmit=e=>{e.preventDefault();search();};return;
+  }
+  const c=card(selected?'Confirmar partida da API':'Dados da partida',root),f=document.createElement('form');c.append(f);
+  if(selected)note(c,'Confira as informações. Os dados esportivos serão consultados novamente ao salvar.');
+  const fields=[['home','Mandante','text',true],['away','Visitante','text',true],['competition','Campeonato','text',true],['phase','Fase / rodada','text',false],['date','Data','date',true],['time','Horário (Brasília)','time',false],['home_goals','Gols do mandante','number',false],['away_goals','Gols do visitante','number',false]];
+  for(const [k,l,t,req] of fields)addField(f,k,l,t,selected?.[k]??'',req,!!selected);
+  addField(f,'price_cents','Preço individual (R$)','price','');
+  note(f,'O jogo ficará no painel e aparecerá no catálogo público depois que você cadastrar uma fonte própria.');
+  const b=button('Salvar partida','btn-primary');b.type='submit';f.append(b);
+  const feedback=document.createElement('div');feedback.setAttribute('role','status');f.append(feedback);
+  f.onsubmit=async e=>{e.preventDefault();b.disabled=true;feedback.replaceChildren();try{
+    const x=Object.fromEntries(new FormData(f));x.price_cents=price(x.price_cents);for(const k of ['home_goals','away_goals'])x[k]=x[k]===''?null:Number(x[k]);if(selected)x.external_id=selected.external_id;
+    const d=await api('',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(x)});await open(d.id);message('Partida cadastrada. Adicione sua fonte de vídeo.');
+   }catch(e){note(feedback,e.message);if(e.existing_id){const existing=button('Abrir partida existente','btn-primary');existing.onclick=()=>open(e.existing_id);feedback.append(existing);}}finally{b.disabled=false;}
+  };
+ }
  document.addEventListener('DOMContentLoaded',()=>{
+  $('cat-add-game').onclick=()=>createView();
   $('cat-filter').onsubmit=e=>{e.preventDefault();load(1);};
   $('cat-prev').onclick=()=>load(page-1);$('cat-next').onclick=()=>load(page+1);$('cat-back').onclick=()=>{if(!editing||confirm('Descartar a edição atual?'))load(page);};
  });

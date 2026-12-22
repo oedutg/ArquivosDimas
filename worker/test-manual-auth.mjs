@@ -9,7 +9,7 @@ sql.exec("INSERT INTO owner_catalog_games(id,date,home,away) VALUES('g','2025-01
 const DB={prepare(q){let args=[];return{bind(...v){args=v;return this},async first(){return sql.prepare(q).get(...args)||null},async all(){return{results:sql.prepare(q).all(...args)}},async run(){return{meta:{changes:Number(sql.prepare(q).run(...args).changes)}}}}},async batch(stmts){sql.exec('BEGIN');try{const result=[];for(const s of stmts)result.push(await s.run());sql.exec('COMMIT');return result}catch(e){sql.exec('ROLLBACK');throw e}}};
 const origin='https://arquivosdimas.ribeiroarthurdimas.workers.dev',env={DB,GOOGLE_CLIENT_ID:'test',ADMIN_EMAILS:'admin@example.com',TURNSTILE_SECRET:'fake',PASSWORD_PEPPER:'ab'.repeat(32)};
 let resultMode='ok';
-globalThis.fetch=async(url,opt)=>{assert.equal(url,'https://challenges.cloudflare.com/turnstile/v0/siteverify');assert.equal(opt.body.get('secret'),'fake');const token=opt.body.get('response');return Response.json({success:resultMode!=='failed',hostname:resultMode==='host'?'evil.example':new URL(origin).hostname,action:token.startsWith('s')?'signup':'login'});};
+globalThis.fetch=async(url,opt)=>{assert.equal(url,'https://challenges.cloudflare.com/turnstile/v0/siteverify');assert.equal(opt.body.get('secret'),'fake');assert.ok(opt.body.get('idempotency_key'));assert.equal(opt.body.has('remoteip'),false);const token=opt.body.get('response');if(resultMode==='config')return Response.json({success:false,'error-codes':['invalid-input-secret']});if(resultMode==='network')throw Error('network');return Response.json({success:resultMode!=='failed',hostname:resultMode==='host'?'evil.example':new URL(origin).hostname,action:token.startsWith('s')?'signup':'login'});};
 const req=(path,method='GET',data,cookie='',source=origin)=>worker.fetch(new Request(origin+'/api/owner'+path,{method,headers:{Origin:source,Cookie:cookie,'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.12'},...(data===undefined?{}:{body:JSON.stringify(data)})}),env);
 const pass='Long passphrase for tests only',email='admin@example.com';
 const signup={name:'User',email,password:pass,confirm:pass,captcha:'s-1'};
@@ -17,6 +17,8 @@ assert.equal((await (await req('/site/providers')).json()).manual,true);
 assert.equal((await req('/site/password/signup','POST',{...signup,captcha:'s-bad'},'','https://evil.example')).status,403);
 assert.equal((await req('/site/password/signup','POST',{...signup,password:'123',confirm:'123'})).status,400);
 resultMode='failed';assert.equal((await req('/site/password/signup','POST',signup)).status,403);
+resultMode='config';const configError=await req('/site/password/signup','POST',signup);assert.equal(configError.status,503);assert.match((await configError.json()).error,/configuração/);
+resultMode='network';assert.equal((await req('/site/password/signup','POST',signup)).status,503);
 resultMode='host';assert.equal((await req('/site/password/signup','POST',signup)).status,403);
 resultMode='ok';assert.equal((await req('/site/password/signup','POST',{...signup,captcha:'l-wrong-action'})).status,403);
 const create=await req('/site/password/signup','POST',signup);assert.equal(create.status,200,await create.clone().text());const profile=await create.json();assert.equal(profile.user.isAdmin,false);assert.equal(profile.user.emailVerified,false);assert.equal(profile.user.provider,'manual');

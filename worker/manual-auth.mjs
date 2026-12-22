@@ -20,13 +20,29 @@ async function limit(db,key,max,window=900){
  const t=now();const r=await db.prepare('INSERT INTO owner_auth_limits(key,hits,expires_at) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN expires_at<=? THEN 1 ELSE hits+1 END,expires_at=CASE WHEN expires_at<=? THEN excluded.expires_at ELSE expires_at END WHERE expires_at<=? OR hits<?').bind(key,t+window,t,t,t,max).run();return !!r.meta.changes;
 }
 async function captcha(r,env,token,action){
- if(typeof token!=='string'||!token||token.length>2048||new URL(r.url).hostname!==HOST)return false;
- try{const q=new URLSearchParams({secret:env.TURNSTILE_SECRET,response:token});const ip=r.headers.get('CF-Connecting-IP');if(ip)q.set('remoteip',ip);
- const res=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:q,redirect:'error',signal:AbortSignal.timeout(10000)});
- if(!res.ok)return false;const v=await res.json();if(v.success!==true||v.hostname!==HOST||v.action!==action)return false;
- const used=await env.DB.prepare('INSERT OR IGNORE INTO owner_login_challenges(nonce_hash,expires_at) VALUES(?,?)').bind(await digest('captcha:'+token),now()+600).run();return !!used.meta.changes;
- }catch{return false;}
+ if(typeof token!=='string'||!token||token.length>2048)return 'token';
+ if(new URL(r.url).hostname!==HOST)return 'host';
+ const q=new URLSearchParams({secret:env.TURNSTILE_SECRET.trim(),response:token,idempotency_key:crypto.randomUUID()});
+ let v;
+ try{
+  const res=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:q,redirect:'error',signal:AbortSignal.timeout(10000)});
+  if(!res.ok)return 'network';v=await res.json();
+ }catch{return 'network';}
+ if(v.success!==true){
+  const codes=Array.isArray(v['error-codes'])?v['error-codes']:[];
+  if(codes.some(c=>c==='invalid-input-secret'||c==='missing-input-secret'))return 'config';
+  if(codes.includes('internal-error'))return 'network';
+  if(codes.includes('timeout-or-duplicate'))return 'expired';
+  return 'token';
+ }
+ if(v.hostname!==HOST)return 'host';
+ if(v.action!==action)return 'action';
+ try{
+  const used=await env.DB.prepare('INSERT OR IGNORE INTO owner_login_challenges(nonce_hash,expires_at) VALUES(?,?)').bind(await digest('captcha:'+token),now()+600).run();
+  return used.meta.changes?null:'expired';
+ }catch{return 'storage';}
 }
+const captchaErrors={token:'CAPTCHA recusado. Aguarde uma nova verificação e tente novamente.',expired:'CAPTCHA expirado ou já utilizado. Aguarde uma nova verificação.',config:'CAPTCHA indisponível: configuração do servidor. Avise o administrador.',host:'CAPTCHA não autorizado para este endereço.',action:'CAPTCHA não corresponde à operação. Recarregue a página.',network:'Não foi possível consultar o CAPTCHA. Tente novamente.',storage:'Não foi possível registrar a verificação. Tente novamente.'};
 export async function manualRoutes(r,env,path,method,readBody,createSession){
  const action=path==='/api/owner/site/password/signup'?'signup':path==='/api/owner/site/password/login'?'login':null;
  if(!action)return null;
@@ -39,7 +55,8 @@ export async function manualRoutes(r,env,path,method,readBody,createSession){
  const db=env.DB,ip=r.headers.get('CF-Connecting-IP')||'unknown';
  const ipKey=hex(await keyed(env,'rate:ip:'+ip)),emailKey=hex(await keyed(env,'rate:email:'+email));
  if(!await limit(db,ipKey,30))return fail('Muitas tentativas. Aguarde alguns minutos.',429);
- if(!await captcha(r,env,data.captcha,action))return fail('CAPTCHA inválido ou expirado. Tente novamente.',403);
+ const reason=await captcha(r,env,data.captcha,action);
+ if(reason){console.warn('turnstile verification:',reason);return fail(captchaErrors[reason],['config','network','storage'].includes(reason)?503:403);}
  if(!await limit(db,emailKey,10))return fail('Muitas tentativas. Aguarde alguns minutos.',429);
  await db.batch([db.prepare('DELETE FROM owner_auth_limits WHERE expires_at<=?').bind(now()),db.prepare('DELETE FROM owner_login_challenges WHERE expires_at<=?').bind(now())]);
  let row=await db.prepare('SELECT id,email,name,salt,password_hash,hash_version FROM owner_site_accounts WHERE email=? COLLATE NOCASE').bind(email).first();

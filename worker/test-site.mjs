@@ -15,6 +15,10 @@ const origin='https://test.workers.dev',env={DB,GOOGLE_CLIENT_ID:'test-client',A
 const key=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
 let mpCreated=0,ppCreated=0,ppCaptured=0,mpOrderId,ppOrderId,mpApproved=false,ppApproved=false,ppMode='sandbox',fakePpId='PP123',mpBadAmount=false,mpTestMode='ok',mpCreateDate=null;
 const jwk=await crypto.subtle.exportKey('jwk',key.publicKey);jwk.kid='test';jwk.alg='RS256';globalThis.fetch=async(url,opts)=>{
+ if(String(url).startsWith('https://api-archive.limaalef.com/v2/matches/football/')){
+  const match={id:'external-123',utcDate:'2026-02-03T22:30:00Z',home_team:{name:'Club A',goals:2},away_team:{name:'Club B',goals:1},competition:{name:'League',phase:'Round 2'},sources:[{id:'external-123',private_url:'https://example.com/DO-NOT-IMPORT'}]};
+  return Response.json({data:String(url).includes('?')?[match]:match,pagination:{total_pages:1}});
+ }
  if(url==='https://api.mercadopago.com/v1/payments'&&opts.method==='POST'){
    mpCreated++;const b=JSON.parse(opts.body);mpOrderId=b.external_reference;
    assert.equal(b.transaction_amount,8.42);assert.equal(b.payer.identification.number,'52998224725');assert.ok(opts.headers['X-Idempotency-Key']);
@@ -43,6 +47,21 @@ const cookie=(r,key)=>r.headers.getSetCookie().map(x=>x.split(';')[0]).find(s=>s
 async function login(email,sub,admin=false){const p=admin?'':'/site',cfg=await req(p+'/config'),{nonce}=await cfg.json(),c=cookie(cfg,admin?'owner_nonce':'site_nonce'),credential=await jwt(nonce,email,sub),r=await req(p+'/login','POST',{nonce,credential},c);if(!admin)assert.equal(c,undefined,'site login must work without a challenge cookie');assert.equal(r.status,200,await r.clone().text());assert.equal((await req(p+'/login','POST',{nonce,credential},c)).status,401,'nonce cannot be replayed');return cookie(r,admin?'owner_session':'site_session')}
 const a=await login('visitor@example.com','user1'),b=await login('other@example.com','user2'),admin=await login('admin@example.com','admin',true);
 assert.equal((await req('/admin/orders','GET',undefined,a)).status,401);
+const newMatch={home:'Manual A',away:'Manual B',competition:'Test Cup',date:'2026-02-02',time:'15:30',home_goals:0,away_goals:1,price_cents:200};
+assert.equal((await req('/admin/catalog','POST',newMatch,a)).status,401);
+assert.equal((await req('/admin/catalog','POST',{...newMatch,date:'2026-02-30'},admin)).status,400);
+const made=await req('/admin/catalog','POST',newMatch,admin);assert.equal(made.status,201,await made.clone().text());const mid=(await made.json()).id;
+const duplicate=await req('/admin/catalog','POST',newMatch,admin);assert.equal(duplicate.status,409);assert.equal((await duplicate.json()).existing_id,mid);
+const draft=await req('/catalog/v2/matches/football/'+mid);assert.equal(draft.status,404);
+assert.equal((await req('/admin/catalog/'+mid+'/sources','POST',{station:'Own TV',active:true,private_url:'https://example.com/own'},admin)).status,200);
+const pub=await req('/catalog/v2/matches/football/'+mid);assert.equal(pub.status,200);assert.ok(!(await pub.text()).includes('https://example.com/own'));
+const search=await req('/admin/catalog/search-external?team=Club+A&date=2026-02-03','GET',undefined,admin);assert.equal(search.status,200);const found=await search.json();assert.equal(found.data[0].external_id,'external-123');assert.equal(found.data[0].time,'19:30');assert.ok(!JSON.stringify(found).includes('DO-NOT-IMPORT'));
+const imported=await req('/admin/catalog','POST',{external_id:'external-123'},admin);assert.equal(imported.status,201,await imported.clone().text());const iid=(await imported.json()).id;
+assert.equal((await req('/admin/catalog','POST',{external_id:'external-123'},admin)).status,409);
+assert.equal(sql.prepare('SELECT count(*) as n FROM owner_catalog_sources WHERE game_id=?').get(iid).n,0);
+sql.prepare('DELETE FROM owner_catalog_sources WHERE game_id=?').run(mid);
+sql.prepare('DELETE FROM owner_catalog_games WHERE id IN (?,?)').run(mid,iid);
+
 assert.equal((await req('/admin/payment-settings','GET',undefined,a)).status,401);
 assert.equal((await req('/admin/payment-settings','PUT',{base_amount:10,fee_percent:5},admin)).status,200);
 assert.equal((await (await req('/admin/payment-settings','GET',undefined,admin)).json()).base_amount,10);

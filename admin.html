@@ -43,6 +43,7 @@
 #cat-sources .cat-pencil{flex:0 0 auto;display:grid;place-items:center;min-width:40px;min-height:40px;padding:8px}
 #cat-sources [hidden]{display:none!important}
 #cat-sources .cat-note{font-size:.85rem;opacity:.75;line-height:1.4;margin:10px 0}
+#cat-create .cat-field{display:grid;gap:6px;margin:12px 0;font-size:.9rem}#cat-create .cat-field input{width:100%;min-width:0;box-sizing:border-box;background:rgba(128,128,128,.12);border:1px solid rgba(128,128,128,.3);border-radius:9px;color:inherit;font:inherit;padding:10px 12px;min-height:44px}#cat-create-actions,.cat-create-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.cat-create-results{display:grid;gap:10px;margin-top:12px}#cat-create[hidden]{display:none!important}
 </style>
 
 <style>
@@ -210,7 +211,7 @@
                 <div class="adm-panel" id="panel-catalog">
                     <h2>Acervo próprio</h2>
                     <p id="cat-message" role="status"></p>
-                    <div id="cat-list">
+                    <div id="cat-list"><button type="button" id="cat-add-game" class="action-btn btn-primary">+ Adicionar partida</button>
                         <form id="cat-filter" style="display:flex;gap:8px;margin:12px 0">
                             <input id="cat-search" class="action-btn btn-ghost" style="flex:1;min-width:0;text-align:left" placeholder="Buscar jogo, data ou fonte">
                             <button class="action-btn btn-primary">Buscar</button>
@@ -218,6 +219,7 @@
                         <div id="cat-results"></div>
                         <div class="cat-pagination"><button id="cat-prev" class="action-btn btn-ghost">‹ Anterior</button><span id="cat-page" aria-live="polite"></span><button id="cat-next" class="action-btn btn-ghost">Próxima ›</button></div>
                     </div>
+                    <div id="cat-create" hidden></div>
                     <div id="cat-editor" hidden>
                         <button id="cat-back" class="action-btn btn-ghost">‹ Voltar ao acervo</button>
                         <div id="cat-match-detail" class="cat-match cat-match-hero"></div>
@@ -897,7 +899,7 @@
     <script src="js/banner.js"></script>
     <script src="js/admin-banners.js"></script>
     <script src="js/admin-browse.js"></script>
-    <script src="js/admin-catalog.js?v=3"></script>
+    <script src="js/admin-catalog.js?v=4"></script>
     <script src="js/api_service.js"></script>
     <script src="js/managers.js"></script>
     <script src="https://accounts.google.com/gsi/client" async></script>

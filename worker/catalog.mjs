@@ -30,7 +30,7 @@ async function sources(db,ids,priv=false){
 }
 async function listing(db,p,priv=false,history=false){
  const page=Math.max(1,Math.min(10000,Number(p.get('page'))||1)),size=Math.max(1,Math.min(100,Number(p.get('max_items')||p.get('limit'))||52));
- let where=['1=1'],a=[];
+ let where=[priv?'1=1':'EXISTS (SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id)'],a=[];
  const q=safe(p.get('q')||p.get('search'),150);
  if(q){where.push("(g.home||' '||g.away||' '||g.competition||' '||g.date||' '||g.id LIKE ? OR EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND (s.station LIKE ? OR s.id LIKE ?)))");a.push('%'+q+'%','%'+q+'%','%'+q+'%');}
  if(p.get('team')){where.push('(g.home=? COLLATE NOCASE OR g.away=? COLLATE NOCASE)');a.push(p.get('team'),p.get('team'));}
@@ -90,10 +90,70 @@ async function enrich(db,g,id){
  await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({external_id:m.external_id,home_logo:m.home_logo,away_logo:m.away_logo,competition_logo:m.competition_logo}),g.id).run();
  return m;
 }
+
+const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+const validGoal=v=>v===null||(Number.isInteger(v)&&v>=0&&v<=999);
+const externalId=v=>/^[a-zA-Z0-9_-]{1,100}$/.test(String(v||''));
+const externalBase='https://api-archive.limaalef.com/v2/matches/football/';
+function externalMatch(x){
+ const raw=String(x.utcDate||x.date||''), stamp=Date.parse(raw);
+ const local=Number.isFinite(stamp)&&raw.includes('T')?new Date(stamp-10800000).toISOString():raw;
+ const date=local.slice(0,10), hg=x.home_team?.goals??x.score?.fullTime?.home??null,ag=x.away_team?.goals??x.score?.fullTime?.away??null;
+ const goal=v=>v===null||v===''?null:Number(v);
+ const id=String(x.sources?.[0]?.id??x.id??'');
+ const logo=v=>url(v)||(/^\/?(?:teams_logos|competition_logos)\/[\p{L}\d_ .+%()/-]+\.(?:svg|png|webp|jpg)$/iu.test(String(v||''))&&!String(v).includes('..')?'/'+String(v).replace(/^\//,''):'');
+ return {external_id:id,home:safe(x.home_team?.name),away:safe(x.away_team?.name),competition:safe(x.competition?.name||x.championship?.name),phase:safe(x.competition?.phase||x.championship?.phase),date,time:local.includes('T')?local.slice(11,16):'',home_goals:goal(hg),away_goals:goal(ag),home_logo:logo(x.home_team?.logo),away_logo:logo(x.away_team?.logo),competition_logo:logo(x.competition?.logo)};
+}
+async function externalRequest(id,p){
+ const u=new URL(externalBase+(id?encodeURIComponent(id):''));
+ if(p)for(const [k,v] of p)u.searchParams.set(k,v);
+ const r=await fetch(u,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
+ if(!r.ok)throw Error('API de informações indisponível. Use o cadastro manual.');
+ return r.json();
+}
+async function searchExternal(p){
+ const team=safe(p.get('team'),120),date=safe(p.get('date'),10),competition=safe(p.get('competition'),120),page=Math.max(1,Math.min(1000,Math.floor(Number(p.get('page'))||1)));
+ if(!team)return err('Informe o nome de um time para buscar.');
+ if(date&&!validDate(date))return err('Data inválida.');
+ try{
+  const d=await externalRequest(null,new URLSearchParams({team,max_items:'100',page:String(page)}));
+  const data=(Array.isArray(d.data)?d.data:[]).map(externalMatch).filter(x=>externalId(x.external_id)&&validDate(x.date)&&x.home&&x.away&&x.competition&&(!date||x.date===date)&&(!competition||norm(x.competition).includes(norm(competition))));
+  return json({data,pagination:{current_page:page,total_pages:Math.max(1,Number(d.pagination?.total_pages)||1)}});
+ }catch{return err('API de informações indisponível. Use o cadastro manual.',502);}
+}
+async function createGame(r,db){
+ let x;try{x=await r.json();}catch{return err('Dados inválidos.');}
+ if(!x||typeof x!=='object')return err('Dados inválidos.');
+ let m={created_manually:true},v=x;
+ if(x.external_id){
+  if(!externalId(x.external_id))return err('ID externo inválido.');
+  try{
+   const d=await externalRequest(x.external_id),raw=Array.isArray(d.data)?d.data[0]:d.data;
+   if(!raw)return err('Partida não encontrada na API.',404);
+   v=externalMatch(raw);m={external_id:String(x.external_id),home_logo:v.home_logo,away_logo:v.away_logo,competition_logo:v.competition_logo};
+  }catch{return err('Não foi possível consultar a partida na API.',502);}
+ }
+ const home=safe(v.home),away=safe(v.away),competition=safe(v.competition),phase=safe(v.phase),date=v.date,time=v.time||'',hg=v.home_goals??null,ag=v.away_goals??null,price=x.price_cents??null;
+ if(!home||!away||norm(home)===norm(away)||!competition||!validDate(date)||time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)||!validGoal(hg)||!validGoal(ag)||(hg===null)!==(ag===null)||!validPrice(price))return err('Verifique times, campeonato, data, horário, placar e preço.');
+ const rowsOnDate=await rows(db,'SELECT id,home,away,competition,metadata FROM owner_catalog_games WHERE date=?',[date]);
+ const duplicate=rowsOnDate.find(g=>norm(g.home)===norm(home)&&norm(g.away)===norm(away)&&norm(g.competition)===norm(competition));
+ const sameExternal=m.external_id?await db.prepare("SELECT id FROM owner_catalog_games WHERE json_extract(metadata,'$.external_id')=?").bind(m.external_id).first():null;
+ if(duplicate||sameExternal)return json({error:'Partida já cadastrada. Abra o registro existente para adicionar fontes.',existing_id:(duplicate||sameExternal).id},409);
+ const key=[date,norm(home),norm(away),norm(competition)].join('|');
+ const id='game-'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key))),b=>b.toString(16).padStart(2,'0')).join('').slice(0,32);
+ if(time)m.kickoff_excel=date+'T'+time+':00-03:00';
+ if(price!==null)m.price_cents=price;
+ const result=await db.prepare('INSERT OR IGNORE INTO owner_catalog_games(id,date,home,away,competition,phase,home_goals,away_goals,metadata) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,date,home,away,competition,phase,hg,ag,JSON.stringify(m)).run();
+ if(!result.meta.changes)return json({error:'Partida já cadastrada.',existing_id:id},409);
+ return json({ok:true,id},201);
+}
+
 export async function catalogAdmin(r,env,path,method){
  if(path!==admin&&!path.startsWith(admin+'/'))return null;
  const db=env.DB,p=new URL(r.url).searchParams;
  if(path===admin&&method==='GET')return json(await listing(db,p,true));
+ if(path===admin&&method==='POST')return createGame(r,db);
+ if(path===admin+'/search-external'&&method==='GET')return searchExternal(p);
  const m=path.slice(admin.length).match(/^\/([a-zA-Z0-9-]+)(?:\/(sources|enrich))?$/);
  if(!m)return err('Não encontrado',404);
  const f=await get(db,m[1],true);if(!f)return err('Jogo não encontrado',404);

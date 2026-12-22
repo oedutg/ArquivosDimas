@@ -33,13 +33,13 @@ const Auth = (() => {
     const switchMode=document.createElement('button');switchMode.type='button';switchMode.style.cssText='border:0;background:none;color:inherit;text-decoration:underline;font:inherit;font-size:.85rem;padding:8px;cursor:pointer';switchMode.textContent=mode==='signup'?'Já tenho uma conta':'Criar uma conta';form.append(switchMode);
     switchMode.onclick=()=>{if(!busy){mode=mode==='signup'?'login':'signup';void render();}};
     async function renderCaptcha(){
-     try{await turnstileReady();if(generation!==version||!host.isConnected)return;widget=window.turnstile.render(host,{sitekey:cfg.sitekey,action:mode,theme:'auto',size:host.clientWidth<300?'compact':'flexible',callback:v=>{if(version!==generation)return;token=v;submit.disabled=busy;status.textContent='';},'expired-callback':()=>{if(version!==generation)return;token='';submit.disabled=true;status.textContent='CAPTCHA expirado. Tente novamente.';window.turnstile.reset(widget);},'error-callback':()=>{if(version!==generation)return;token='';submit.disabled=true;status.textContent='Falha ao carregar o CAPTCHA. Recarregue a página.';}});}
+     try{await turnstileReady();if(generation!==version||!host.isConnected)return;widget=window.turnstile.render(host,{sitekey:cfg.sitekey,action:mode,'response-field':false,theme:'auto',size:host.clientWidth<300?'compact':'flexible',callback:v=>{if(version!==generation)return;token=v;submit.disabled=busy;},'expired-callback':()=>{if(version!==generation)return;token='';submit.disabled=true;status.textContent='CAPTCHA expirado. Tente novamente.';window.turnstile.reset(widget);},'error-callback':()=>{if(version!==generation)return;token='';submit.disabled=true;status.textContent='Falha ao carregar o CAPTCHA. Recarregue a página.';}});}
      catch(e){status.textContent=e.message;}
     }
     form.onsubmit=async e=>{
      e.preventDefault();if(busy||!token)return;
      const data=Object.fromEntries(new FormData(form));if(mode==='signup'&&data.password!==data.confirm){status.textContent='As senhas precisam ser iguais.';return;}
-     data.captcha=token;busy=true;submit.disabled=true;switchMode.disabled=true;status.textContent='';try{
+     data.captcha=token;token='';busy=true;submit.disabled=true;switchMode.disabled=true;status.textContent='';try{
       const d=await request('/site/password/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});removeWidget();form.reset();save(d);initialized=true;changed();onSuccess?.(user,d);
      }catch(err){status.textContent=err.message;token='';try{window.turnstile.reset(widget);}catch{}}
      finally{busy=false;switchMode.disabled=false;submit.disabled=!token;}
