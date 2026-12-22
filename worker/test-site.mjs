@@ -6,6 +6,7 @@ const sql=new DatabaseSync(':memory:');
 sql.exec('CREATE TABLE owner_sessions(token_hash TEXT PRIMARY KEY,email TEXT,expires_at INTEGER);CREATE TABLE owner_login_challenges(nonce_hash TEXT PRIMARY KEY,expires_at INTEGER);CREATE TABLE owner_orders(id TEXT PRIMARY KEY,data TEXT);');
 sql.exec(readFileSync(new URL('./migrations/0003_site_orders.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('./migrations/0004_admin_settings.sql',import.meta.url),'utf8'));
+sql.exec(readFileSync(new URL('./migrations/0005_download_log.sql',import.meta.url),'utf8'));
 const DB={prepare(q){let args=[];return {bind(...v){args=v;return this},async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}},async run(){return {meta:{changes:Number(sql.prepare(q).run(...args).changes)}}}}},async batch(stmts){sql.exec('BEGIN');try{const results=[];for(const s of stmts)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
 const origin='https://test.workers.dev',env={DB,GOOGLE_CLIENT_ID:'test-client',ADMIN_EMAILS:'admin@example.com'};
 const key=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
@@ -44,11 +45,21 @@ assert.equal((await req('/orders/'+id+'/item/0/link','PUT',{url:'https://example
 assert.equal((await req('/orders/'+id+'/links/activate-all','PUT',{expiry_hours:24},admin)).status,200);
 assert.equal((await get(a)).items[0].link.url,undefined);
 assert.equal((await req('/orders/'+id,'PUT',{status:'ready',paymentAccessGranted:true},admin)).status,200);
-assert.equal((await get(a)).items[0].link.url,'https://example.com/file');
+const proxy=(await get(a)).items[0].link.proxyUrl;
+assert.equal(proxy,'/api/owner/download/owner/'+id+'/0');
+assert.equal((await req('/download/owner/'+id+'/0','GET',undefined,b)).status,404);
+const dl=await req('/download/owner/'+id+'/0','GET',undefined,a);assert.equal(dl.status,302);assert.equal(dl.headers.get('location'),'https://example.com/file');
+const adm=await req('/download/admin/'+id+'/0','GET',undefined,admin);assert.equal(adm.status,302);
+assert.equal((await req('/download/admin/'+id+'/0','GET',undefined,a)).status,401);
+const summary=await (await req('/admin/downloads/summary','GET',undefined,admin)).json();assert.equal(summary.totals.downloads,2);
+const log=await (await req('/admin/downloads?limit=1','GET',undefined,admin)).json();assert.equal(log.events.length,1);assert.ok(log.nextCursor);
+const second=await (await req('/admin/downloads?limit=1&cursor='+log.nextCursor,'GET',undefined,admin)).json();assert.equal(second.events.length,1);assert.equal(second.nextCursor,null);
+assert.equal((await req('/admin/downloads/summary','GET',undefined,a)).status,401);
 assert.equal((await req('/orders/'+id+'/links/disable-all','PUT',undefined,admin)).status,200);
 assert.equal((await get(a)).items[0].link.url,undefined);
 assert.equal((await req('/site/logout','POST',{},a)).status,200);
 assert.equal((await req('/orders','GET',undefined,a)).status,401);
 assert.equal((await req('/orders/'+id,'DELETE',undefined,admin)).status,200);
 console.log('PASS: Google login, session isolation, CSRF, orders, admin permissions, link gating, logout, delete.');
+
 

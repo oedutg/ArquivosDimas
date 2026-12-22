@@ -316,11 +316,11 @@
                 <!-- PAINEL: DOWNLOADS -->
                 <div class="adm-panel" id="panel-downloads">
                     <div class="stats d-flex mb-5">
-                        <div class="stat-tile stat-tile--highlight"><div class="stat-tile-value" id="dl-tile-downloads">—</div><div class="stat-tile-label">Downloads</div></div>
+                        <div class="stat-tile stat-tile--highlight"><div class="stat-tile-value" id="dl-tile-downloads">—</div><div class="stat-tile-label">Acessos de download</div></div>
                         <div class="stat-tile"><div class="stat-tile-value" id="dl-tile-users">—</div><div class="stat-tile-label">Usuários</div></div>
                         <div class="stat-tile"><div class="stat-tile-value" id="dl-tile-orders">—</div><div class="stat-tile-label">Pedidos</div></div>
-                        <div class="stat-tile"><div class="stat-tile-value" id="dl-tile-ips">—</div><div class="stat-tile-label">IPs distintos</div></div>
-                        <div class="stat-tile"><div class="stat-tile-value" id="dl-tile-bytes">—</div><div class="stat-tile-label">Tamanho pedido</div></div>
+                        <div class="stat-tile"><div class="stat-tile-value" id="dl-tile-ips">—</div><div class="stat-tile-label">IPs distintos (ID)</div></div>
+                        <div class="stat-tile"><div class="stat-tile-value" id="dl-tile-bytes">—</div><div class="stat-tile-label">Tamanho (não medido)</div></div>
                     </div>
                     <div class="status-message is-hidden" id="dl-truncated">O período tem mais registros do que o painel consegue somar de uma vez: os totais são parciais. Reduza o período ou use filtros.</div>
 
@@ -360,7 +360,7 @@
                     <div class="is-hidden" id="dl-content">
                         <div class="adm-dl-grid">
                             <section class="adm-dl-section adm-dl-section--wide">
-                                <h3 class="block-title">Downloads por dia</h3>
+                                <h3 class="block-title">Acessos de download por dia</h3>
                                 <div class="adm-dl-days" id="dl-days" role="list"></div>
                             </section>
                             <section class="adm-dl-section">
@@ -943,7 +943,7 @@ const AdminDownloads = (() => {
     }
 
     function errorText(e) {
-        if (e.status === 503) return 'O log de downloads ainda não está configurado no worker (binding DOWNLOAD_LOG_KV).';
+        if (e.status === 503) return 'O serviço de registro de downloads está indisponível. Tente atualizar.';
         return 'Não foi possível carregar os downloads: ' + e.message;
     }
 
@@ -1411,9 +1411,12 @@ let filterQuery  = '';
 
 // ── Navegação da sidebar ───────────────────────────────────────────────────
 function switchPanel(name) {
+    const panel = document.getElementById(`panel-${name}`);
+    if (!panel) return;
     document.querySelectorAll('.adm-panel').forEach(p => p.classList.remove('active'));
     document.querySelectorAll('.adm-nav-item').forEach(n => n.classList.remove('active'));
-    document.getElementById(`panel-${name}`)?.classList.add('active');
+    panel.classList.add('active');
+    window.scrollTo(0, 0);
     document.querySelector(`.adm-nav-item[data-panel="${name}"]`)?.classList.add('active');
 
     if (name === 'mp-settings') {
@@ -1492,8 +1495,8 @@ async function loadOrders() {
 document.getElementById('adm-refresh').addEventListener('click', loadOrders);
 
 // ── Filtros ────────────────────────────────────────────────────────────────
-document.querySelectorAll('.adm-filter-btn').forEach(btn => btn.addEventListener('click', () => {
-    document.querySelectorAll('.adm-filter-btn').forEach(b => b.classList.remove('active'));
+document.querySelectorAll('#panel-orders .adm-filter-btn[data-status]').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('#panel-orders .adm-filter-btn[data-status]').forEach(b => b.classList.remove('active'));
     btn.classList.add('active'); filterStatus = btn.dataset.status; renderTable();
 }));
 document.getElementById('adm-search').addEventListener('input', e => {

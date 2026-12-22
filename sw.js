@@ -4,9 +4,9 @@
    - CSS/JS/componentes/ícones do mesmo domínio: stale-while-revalidate.
    - Requisições de outros domínios (APIs, imagens externas, Google): nunca interceptadas.
    Incremente CACHE_VERSION ao publicar mudanças no shell. */
-const CACHE_VERSION = 'sa-shell-v20';
+const CACHE_VERSION = 'sa-shell-v21';
 const SHELL = [
-  '/', '/index.html', '/collection.html', '/my-requests.html',
+  '/', '/index.html', '/collection.html',
   '/css/theme.css', '/css/components.css', '/css/ui-components.css', '/css/modal.css', '/js/ui-components.js', '/css/collection.css',
   '/css/banner.css', '/js/banner.js', '/css/home.css',
   '/js/config.js', '/js/translation.js', '/js/utils.js',
@@ -34,13 +34,19 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // Não armazenar dados de sessão, pedidos, desafios OAuth ou respostas administrativas.
+  if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
+  if (/^\/(admin|my-requests|request-detail)(?:\.html)?(?:\/|$)/.test(url.pathname)) return;
+  if (req.headers.has('Authorization')) return;
 
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
         .then(res => {
-          const copy = res.clone();
-          caches.open(CACHE_VERSION).then(c => c.put(req, copy));
+          if (res.ok && !/no-store|private/i.test(res.headers.get('Cache-Control') || '')) {
+            const copy = res.clone();
+            caches.open(CACHE_VERSION).then(c => c.put(req, copy));
+          }
           return res;
         })
         .catch(() => caches.match(req).then(hit => hit || caches.match('/index.html')))
@@ -48,12 +54,15 @@ self.addEventListener('fetch', event => {
     return;
   }
 
+  if (!/^\/(?:css|js|components|icons|teams_logos|competition_logos|channel_logos|people_icon)\//.test(url.pathname)) return;
   event.respondWith(
     caches.match(req).then(hit => {
       const network = fetch(req).then(res => {
-        if (res && res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE_VERSION).then(c => c.put(req, copy));
+        if (res && res.ok && !/no-store|private/i.test(res.headers.get('Cache-Control') || '')) {
+          if (res.ok && !/no-store|private/i.test(res.headers.get('Cache-Control') || '')) {
+            const copy = res.clone();
+            caches.open(CACHE_VERSION).then(c => c.put(req, copy));
+          }
         }
         return res;
       }).catch(() => hit);
@@ -61,3 +70,4 @@ self.addEventListener('fetch', event => {
     })
   );
 });
+

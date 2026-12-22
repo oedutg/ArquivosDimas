@@ -154,12 +154,13 @@ function orderView(order,admin=false){
  const o=structuredClone(order),released=!!o.paymentAccessGranted||!!o.externalPayment;
  const showLinks=released&&['ready','completed'].includes(o.status);
  o.access={paid:released,showLinks,showPayment:false,showValues:false};
- if(!admin){
-  o.items=(o.items||[]).map(item=>{
-   if(item.link){const l=item.link;item.link={disabled:!!l.disabled,expiresAt:l.expiresAt||null};if(showLinks&&!l.disabled&&(!l.expiresAt||Date.parse(l.expiresAt)>Date.now()))item.link.url=l.url;}
-   return item;
-  });
- }
+ o.items=(o.items||[]).map((item,index)=>{
+  if(item.link){const link=item.link;
+   if(admin){if(link.url)item.link.proxyUrl=downloadPath(o.id,index,'admin');}
+   else {item.link={disabled:!!link.disabled,expiresAt:link.expiresAt||null};if(isUsableLink(o,link))item.link.proxyUrl=downloadPath(o.id,index,'owner');}
+  }
+  return item;
+ });
  return o;
 }
 function buildOrder(input,session){
@@ -310,6 +311,88 @@ async function adminSettings(r,env,path,method){
  return null;
 }
 
+const downloadPath=(id,index,actor)=>PREFIX+'/download/'+actor+'/'+encodeURIComponent(id)+'/'+index;
+function isUsableLink(o,link){return !!link?.url&&!link.disabled&&(!link.expiresAt||Date.parse(link.expiresAt)>Date.now())&&['ready','completed'].includes(o.status)&&(o.paymentAccessGranted===true||!!o.externalPayment);}
+async function downloadIP(db,r){
+ const ip=r.headers.get('CF-Connecting-IP');if(!ip)return '';
+ // A chave não é retornada ao painel. O IP original não é armazenado.
+ const key='download_ip_salt';
+ let row=await db.prepare('SELECT data FROM owner_admin_settings WHERE key=?').bind(key).first();
+ if(!row){
+  await db.prepare('INSERT OR IGNORE INTO owner_admin_settings(key,data) VALUES(?,?)').bind(key,JSON.stringify({salt:random()})).run();
+  row=await db.prepare('SELECT data FROM owner_admin_settings WHERE key=?').bind(key).first();
+ }
+ const salt=JSON.parse(row.data).salt;
+ return (await digest(salt+':'+ip)).slice(0,20);
+}
+async function downloadRequest(r,env,path,method){
+ const m=path.match(/^\/api\/owner\/download\/(admin|owner)\/(ORD-[a-f0-9-]{36})\/(\d+)$/);
+ if(!m||method!=='GET')return null;
+ const db=env.DB,actor=m[1],id=m[2],index=Number(m[3]);
+ let row;
+ if(actor==='admin'){
+  if(!await currentSession(r,env))return error('Faça login como administrador.',401);
+  row=await db.prepare('SELECT data FROM owner_orders WHERE id=?').bind(id).first();
+ }else{
+  const s=await siteSession(r,env);if(!s)return error('Faça login para acessar este arquivo.',401);
+  row=await db.prepare('SELECT o.data FROM owner_orders o JOIN owner_order_identity i ON i.order_id=o.id WHERE o.id=? AND i.google_sub=?').bind(id,s.sub).first();
+ }
+ if(!row)return error('Pedido não encontrado.',404);
+ const o=JSON.parse(row.data),item=o.items?.[index],link=item?.link;
+ if(!link?.url||(actor==='owner'&&!isUsableLink(o,link)))return error('Link indisponível ou expirado.',403);
+ let target;try{target=new URL(link.url);if(target.protocol!=='https:'||target.username||target.password)throw Error();}catch{return error('Link inválido.',400);}
+ const ip=await downloadIP(db,r),cf=r.cf||{};
+ await db.batch([
+  db.prepare('DELETE FROM owner_download_log WHERE at<?').bind(now()-30*86400),
+  db.prepare('INSERT INTO owner_download_log(at,actor,order_id,user,game_id,game_name,sport,ip_id,city,region,country) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(now(),actor,id,clean(o.user?.email,254),clean(item.id,160),clean(item.label,250),clean(item.sport,25),ip,clean(cf.city,100),clean(cf.region,100),clean(cf.country,10))
+ ]);
+ return new Response(null,{status:302,headers:{Location:target.href,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+}
+const dlDay=t=>new Date((t-3*3600)*1000).toISOString().slice(0,10);
+function dlRange(url){
+ const p=url.searchParams,today=dlDay(now()),from=p.get('from')||dlDay(now()-6*86400),to=p.get('to')||today;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to))throw Error('Período inválido.');
+ const start=Date.parse(from+'T03:00:00Z')/1000,end=Date.parse(to+'T03:00:00Z')/1000+86400;
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>31*86400||to>today||new Date(start*1000).toISOString().slice(0,10)!==from||new Date((end-86400)*1000).toISOString().slice(0,10)!==to)throw Error('Período inválido.');
+ const clauses=['at>=?','at<?'],args=[start,end];
+ for(const [param,col] of [['actor','actor'],['order','order_id'],['email','user']]){
+  const v=p.get(param);if(v){if(param==='actor'&&!['owner','admin'].includes(v))throw Error('Origem inválida.');clauses.push('lower('+col+')=lower(?)');args.push(v.slice(0,254));}
+ }
+ const game=p.get('game');if(game){clauses.push('(instr(lower(game_name),lower(?))>0 OR instr(lower(game_id),lower(?))>0)');args.push(game.slice(0,250),game.slice(0,250));}
+ return {from,to,clauses,args};
+}
+function dlEvent(x){return {at:new Date(x.at*1000).toISOString(),actor:x.actor,order:x.order_id,user:x.user,game:{id:x.game_id,name:x.game_name,mode:x.sport},ip:x.ip_id?'ID '+x.ip_id.slice(0,10):'',city:x.city,region:x.region,country:x.country,fileBytes:null};}
+function dlSummary(rows,range,truncated){
+ const days=new Map(),games=new Map(),users=new Map(),orders=new Map(),cities=new Map(),ips=new Set();
+ const group=(map,key,init)=>{if(!map.has(key))map.set(key,{...init,downloads:0});const v=map.get(key);v.downloads++;return v;};
+ for(const x of rows){
+  const day=dlDay(x.at);group(days,day,{day});
+  const game=group(games,x.sport+':'+x.game_id,{id:x.game_id,name:x.game_name,mode:x.sport,users:new Set()});game.users.add(x.user);
+  const user=group(users,x.user,{user:x.user,lastAt:new Date(x.at*1000).toISOString(),ips:new Set()});
+  const order=group(orders,x.order_id,{order:x.order_id,user:x.user,ips:new Set(),cities:new Set()});
+  if(x.ip_id){ips.add(x.ip_id);user.ips.add(x.ip_id);order.ips.add(x.ip_id);}
+  if(x.city){const key=[x.city,x.region,x.country].join('|');order.cities.add(key);group(cities,key,{city:x.city,region:x.region,country:x.country});}
+ }
+ const rank=map=>[...map.values()].sort((a,b)=>b.downloads-a.downloads);
+ return {range:{from:range.from,to:range.to},truncated,totals:{downloads:rows.length,uniqueUsers:users.size,uniqueOrders:orders.size,uniqueIps:ips.size,fileBytes:null},
+ byDay:rank(days),byGame:rank(games).slice(0,20).map(({users,...g})=>({...g,uniqueUsers:users.size})),byUser:rank(users).slice(0,20).map(({ips,...u})=>({...u,distinctIps:ips.size})),byOrder:rank(orders).sort((a,b)=>b.ips.size-a.ips.size).slice(0,20).map(({ips,cities,...o})=>({...o,distinctIps:ips.size,distinctCities:cities.size})),byCity:rank(cities).slice(0,20)};
+}
+async function adminDownloads(r,env,path,method){
+ if(![PREFIX+'/admin/downloads',PREFIX+'/admin/downloads/summary'].includes(path)||method!=='GET')return null;
+ let range;try{range=dlRange(new URL(r.url));}catch(e){return error(e.message,400);}
+ const db=env.DB,p=new URL(r.url).searchParams,where=range.clauses.join(' AND ');
+ if(path.endsWith('/summary')){
+  const {results}=await db.prepare('SELECT * FROM owner_download_log WHERE '+where+' ORDER BY id DESC LIMIT 5001').bind(...range.args).all();
+  return json(dlSummary(results.slice(0,5000),range,results.length>5000));
+ }
+ const limit=Math.min(100,Math.max(1,parseInt(p.get('limit')||'50',10)||50));
+ const cursor=p.get('cursor');if(cursor!==null&&(!/^\d+$/.test(cursor)||!Number.isSafeInteger(Number(cursor))))return error('Cursor inválido.',400);
+ const filter=cursor?' AND id<?':'',args=cursor?[...range.args,Number(cursor)]:range.args;
+ const {results}=await db.prepare('SELECT * FROM owner_download_log WHERE '+where+filter+' ORDER BY id DESC LIMIT ?').bind(...args,limit+1).all();
+ const page=results.slice(0,limit);
+ return json({events:page.map(dlEvent),nextCursor:results.length>limit?String(page[page.length-1].id):null});
+}
+
 export default {async fetch(request,env){
   const u=new URL(request.url), path=u.pathname, method=request.method;
   if(!path.startsWith(PREFIX+'/'))return env.ASSETS?env.ASSETS.fetch(request):new Response('Not found',{status:404});
@@ -319,6 +402,7 @@ export default {async fetch(request,env){
   try{
     if(path===PREFIX+'/health'&&method==='GET')return json({mercadopago:'não configurado',paypal:'não configurado',timestamp:new Date().toISOString()});
     const siteAuthResponse=await siteAuth(request,env,path,method);if(siteAuthResponse)return siteAuthResponse;
+    const delivery=await downloadRequest(request,env,path,method);if(delivery)return delivery;
     const ordersResponse=await publicOrders(request,env,path,method);if(ordersResponse)return ordersResponse;
     const publicContent=await contentRoutes(request,env,path,method,false);
     if(publicContent)return publicContent;
@@ -365,6 +449,7 @@ export default {async fetch(request,env){
     }
     const session=await currentSession(request,env);
     if(!session)return error('Faça login para continuar.',401);
+    const logsResponse=await adminDownloads(request,env,path,method);if(logsResponse)return logsResponse;
     const settingsResponse=await adminSettings(request,env,path,method);if(settingsResponse)return settingsResponse;
     const adminOrderResponse=await adminOrders(request,env,path,method);if(adminOrderResponse)return adminOrderResponse;
     const adminContent=await contentRoutes(request,env,path,method,true);if(adminContent)return adminContent;
@@ -376,6 +461,7 @@ export default {async fetch(request,env){
     return error('Funcionalidade ainda não conectada ao backend próprio.',501);
   }catch(e){console.error('Owner API failure', e?.name||'Error');return error('Não foi possível concluir a operação.',500);}
 }};
+
 
 
 
