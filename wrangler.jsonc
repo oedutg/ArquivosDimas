@@ -1,0 +1,23 @@
+{
+  "name": "limaalef-github-io",
+  "main": "worker/owner.mjs",
+  "compatibility_date": "2026-12-17",
+  "keep_vars": true,
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/owner/*"
+    ]
+  },
+  "vars": {
+    "GOOGLE_CLIENT_ID": "51260657140-1c3d9fo0f3agmd1lbuvqae42h6kqujhg.apps.googleusercontent.com"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sports-archive-db",
+      "database_id": "63930969-5334-401f-92bb-942e3fec01ab"
+    }
+  ]
+}
