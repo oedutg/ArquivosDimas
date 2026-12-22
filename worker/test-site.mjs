@@ -155,9 +155,38 @@ const ppWebhook=()=>worker.fetch(new Request(origin+'/api/owner/webhooks/paypal/
 assert.equal((await ppWebhook()).status,200);assert.equal((await ppWebhook()).status,200);assert.equal(ppCaptured,2);
 assert.equal((await (await req('/orders/'+liveId,'GET',undefined,b)).json()).access.paid,true);
 assert.equal((await req('/download/owner/'+liveId+'/0','GET',undefined,b)).status,302);
+// Individual Pix prices are validated, resolved in the Worker and snapshotted in the order.
+const cat='/admin/catalog/game';
+const patch=(field,value,session=admin)=>req(cat,'PATCH',{field,value},session);
+assert.equal((await patch('price_cents',1200,a)).status,401);
+assert.equal((await patch('price_cents',0)).status,400);
+assert.equal((await patch('price_cents',1.5)).status,400);
+assert.equal((await patch('date','2026-02-30')).status,400);
+assert.equal((await patch('phase','Final')).status,200);
+assert.equal((await patch('price_cents',1200)).status,200);
+const sourcePatch=(field,value)=>req(cat+'/sources','PATCH',{id:'123',field,value},admin);
+assert.equal((await sourcePatch('price_cents',1800)).status,200);
+assert.equal((await sourcePatch('private_url','https://private.example/file')).status,200);
+assert.equal((await sourcePatch('quality','FHD')).status,200);
+assert.equal((await req(cat+'/sources','POST',{station:'TV 2',active:true},admin)).status,200);
+const catalog=(await (await req(cat,'GET',undefined,admin)).json());
+assert.equal(catalog.sources.find(x=>x.id==='123').private_url,'https://private.example/file');
+const other=catalog.sources.find(x=>x.id!=='123').id;
+const pricedPayload={...payload,items:[{id:'123',sport:'football',price_cents:1},{id:other,sport:'football'}]};
+const pricedId=(await (await req('/orders','POST',pricedPayload,a)).json()).orderId;
+const priced=async id=>(await (await req('/orders/'+id,'GET',undefined,a)).json());
+assert.equal((await priced(pricedId)).valueEffective.amount,31.58);
+assert.deepEqual((await priced(pricedId)).items.map(x=>x.catalogPriceCents),[1800,1200]);
+assert.equal((await sourcePatch('price_cents',null)).status,200);
+assert.equal((await patch('price_cents',null)).status,200);
+assert.equal((await priced(pricedId)).valueEffective.amount,31.58);
+const fallbackId=(await (await req('/orders','POST',payload,a)).json()).orderId;
+assert.equal((await priced(fallbackId)).valueEffective.amount,8.42);
+assert.equal((await priced(fallbackId)).items[0].catalogPriceCents,null);
 assert.equal((await req('/site/logout','POST',{},a)).status,200);
 assert.equal((await req('/orders','GET',undefined,a)).status,401);
 assert.equal((await req('/orders/'+id,'DELETE',undefined,admin)).status,200);
 console.log('PASS: Google login, session isolation, CSRF, orders, admin permissions, payment credential encryption, mocked Pix and PayPal checkout, verified webhooks, idempotency, sandbox isolation, link gating, logout, delete.');
+
 
 

@@ -30,6 +30,20 @@
     <link rel="stylesheet" href="css/admin-banners.css">
     <link rel="stylesheet" href="css/admin-browse.css">
     <link rel="stylesheet" href="css/utilities.css">
+<style>
+#cat-sources .cat-card{margin:12px 0;padding:16px;border-radius:14px;background:rgba(128,128,128,.10);min-width:0}
+#cat-sources .cat-card h3{margin:0 0 14px}
+#cat-sources .cat-field{display:block;margin:12px 0}
+#cat-sources .cat-field label{display:block;margin-bottom:5px;font-size:.9rem;color:inherit}
+#cat-sources .cat-field-controls{display:flex;align-items:center;gap:8px}
+#cat-sources .cat-field input:not([type=checkbox]){box-sizing:border-box;flex:1;min-width:0;width:100%;padding:11px 12px;border:1px solid rgba(128,128,128,.3);border-radius:9px;background:rgba(128,128,128,.09);color:inherit;font:inherit}
+#cat-sources .cat-field input:disabled{opacity:1;-webkit-text-fill-color:currentColor;cursor:default;color:inherit}
+#cat-sources .cat-field input:enabled{border-color:#8b5cf6}
+#cat-sources .cat-field-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+#cat-sources .cat-pencil{flex:0 0 auto;display:grid;place-items:center;min-width:40px;min-height:40px;padding:8px}
+#cat-sources [hidden]{display:none!important}
+#cat-sources .cat-note{font-size:.85rem;opacity:.75;line-height:1.4;margin:10px 0}
+</style>
 </head>
 <style>
     @media (prefers-color-scheme: dark) {
@@ -144,9 +158,6 @@
                     <div id="cat-editor" hidden>
                         <button id="cat-back" class="action-btn btn-ghost">‹ Voltar ao acervo</button>
                         <h3 id="cat-title"></h3><p id="cat-subtitle"></p>
-                        <label for="cat-external">ID na API de informações (opcional)</label>
-                        <input id="cat-external" class="action-btn btn-ghost" style="display:block;width:100%;text-align:left" placeholder="ID externo">
-                        <button id="cat-enrich" class="action-btn btn-ghost" style="margin:10px 0">Cruzar com API</button>
                         <div id="cat-sources"></div>
                     </div>
                 </div>
@@ -823,7 +834,7 @@
     <script src="js/banner.js"></script>
     <script src="js/admin-banners.js"></script>
     <script src="js/admin-browse.js"></script>
-    <script src="js/admin-catalog.js"></script>
+    <script src="js/admin-catalog.js?v=2"></script>
     <script src="js/api_service.js"></script>
     <script src="js/managers.js"></script>
     <script src="https://accounts.google.com/gsi/client" async></script>

@@ -371,7 +371,8 @@ async function orderPricing(db,o,globals){
  const user=row?JSON.parse(row.data):{},n=o.items.length;
  const make=(k,custom,discount,currency)=>{
   const g=globals[k],u=user[k]||{},base=u.base_amount>0?u.base_amount:g.base_amount;
-  const amount=custom??grossAmount(base*n,g.fee_percent),disc=Math.min(amount,discount??((u.discount||0)*n));
+  const subtotal=k==='mp'?o.items.reduce((sum,i)=>sum+(Number.isSafeInteger(i.catalogPriceCents)&&i.catalogPriceCents>0?i.catalogPriceCents:cents(base)),0)/100:base*n;
+  const amount=custom??grossAmount(subtotal,g.fee_percent),disc=Math.min(amount,discount??((u.discount||0)*n));
   return {amount:Math.max(0,(cents(amount)-cents(disc))/100),discount:cents(disc)/100,currency:currency||u.currency||g.currency,fee:g.fee_percent};
  };
  return {mp:make('mp',o.paymentAmount,o.paymentDiscount,'BRL'),paypal:make('paypal',o.externalDue?.amount,o.externalDue?.discount,o.externalDue?.currency)};
@@ -850,7 +851,7 @@ async function adminDownloads(r,env,path,method){
 export default {async fetch(request,env){
   const u=new URL(request.url), path=u.pathname, method=request.method;
   if(!path.startsWith(PREFIX+'/'))return env.ASSETS?env.ASSETS.fetch(request):new Response('Not found',{status:404});
-  if(!['GET','POST','PUT','DELETE'].includes(method))return error('Método não permitido.',405);
+  if(!['GET','POST','PUT','PATCH','DELETE'].includes(method))return error('Método não permitido.',405);
   if(method!=='GET' && !/^\/api\/owner\/webhooks\/(mercadopago|paypal\/(sandbox|live))$/.test(path) && request.headers.get('Origin')!==u.origin)return error('Origem não autorizada.',403);
   if(!env.DB || !env.GOOGLE_CLIENT_ID || !allow(env).length)return error('Administração ainda não configurada.',503);
   try{
@@ -922,6 +923,7 @@ export default {async fetch(request,env){
     return error('Funcionalidade ainda não conectada ao backend próprio.',501);
   }catch(e){console.error('Owner API failure', e?.name||'Error');return error('Não foi possível concluir a operação.',500);}
 }};
+
 
 
 
