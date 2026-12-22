@@ -4,10 +4,10 @@ Esta branch adiciona um painel novo em /admin-local.html e uma API /api/owner/*,
 
 ## Pré-requisitos para publicação
 1. Crie um cliente OAuth 2.0 do tipo aplicativo Web no Google Auth Platform. Em Origens JavaScript autorizadas, registre https://limaalef-github-io.ribeiroarthurdimas.workers.dev (sem caminho).
-2. Crie um banco Cloudflare D1 em sua própria conta, aplique worker/schema.sql e configure um binding D1 chamado DB.
-3. Configure no Worker as variáveis GOOGLE_CLIENT_ID (o ID público do cliente Web) e ADMIN_EMAILS (os e-mails autorizados separados por vírgula). Não coloque os e-mails nem credenciais no GitHub. O login usa a assinatura do ID token, não exige client secret.
-4. Configure a implantação para executar worker/owner.mjs como módulo Worker e servir o site estático pelo binding ASSETS; reserve /api/owner/* para as rotas dinâmicas. Exclua worker/, arquivos de configuração e documentação do diretório publicado.
-5. Após definir o identificador D1 e a configuração do deploy, teste o painel no endereço /admin-local.html. Não mescle a branch antes de configurar a implantação.
+2. O banco D1 sports-archive-db está vinculado como DB no wrangler.jsonc. Aplique worker/schema.sql no banco antes de publicar.
+3. GOOGLE_CLIENT_ID está configurado no wrangler.jsonc. Após publicar a primeira versão contendo o módulo Worker, adicione ADMIN_EMAILS como Secret no Worker (e-mails autorizados separados por vírgula). Não coloque os e-mails nem credenciais no GitHub. O login usa assinatura do ID token e não exige client secret. Sem ADMIN_EMAILS, a API permanece indisponível com HTTP 503.
+4. A configuração Wrangler mantém o nome existente limaalef-github-io, define worker/owner.mjs como entrada, ASSETS para os arquivos estáticos e /api/owner/* como rotas dinâmicas. Use o comando de implantação existente npx wrangler deploy. A .assetsignore exclui os arquivos do backend e de configuração.
+5. Após aprovar a mesclagem na main, aguarde o build e configure ADMIN_EMAILS. Depois teste /admin-local.html. As páginas originais não foram alteradas.
 
 ## Verificação
 Execute node worker/test-owner.mjs para verificar rotas sem login, origens indevidas, credenciais inválidas e comportamento sem bindings. O teste não usa Google/D1 reais. O login real, criação, edição e exclusão devem ser confirmados após a configuração.
