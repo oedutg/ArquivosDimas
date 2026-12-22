@@ -270,3 +270,13 @@ body.theme-carnaval {
     }
 
 }
+
+/* O iframe oficial do Google usa color-scheme claro por dentro.
+   Isola a cor do canvas para que a área externa fique transparente no tema escuro. */
+#owner-google-button,
+.site-google-button,
+#owner-google-button iframe,
+.site-google-button iframe {
+    color-scheme: light;
+    background-color: transparent;
+}
