@@ -236,7 +236,7 @@ function renderHero(match) {
     const { homeGoals, awayGoals } = Utils.parseWinner(match.score?.fullTime?.home, match.score?.fullTime?.away);
     const hasScore  = homeGoals !== null && awayGoals !== null;
 
-    const compLogo = Utils.competitionLogoUrl(match.competition?.name, match.utcDate);
+    const compLogo = match.competition?.logo || Utils.competitionLogoUrl(match.competition?.name, match.utcDate);
     const dateStr  = Utils.formatMatchDate(match.utcDate);
 
     // Fase vazia (null) não vira texto nem ocupa linha

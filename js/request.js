@@ -42,6 +42,7 @@ const RequestModule = (() => {
     // ══════════════════════════════════════════════════════════
     const API = {
         addItem(match) {
+            if (match.available === false) { Utils.showNotification('Fonte indisponível no momento.', 'warning'); return; }
             const sport = _sportOf(match);
             const id    = _requestId(match);
             if (API.isInCart(id, sport)) {
@@ -583,7 +584,7 @@ const RequestModule = (() => {
             const stale = card.querySelector('.om-add-btn');
 
             // Cards com mais de uma fonte não têm botão: o pedido é feito no modal, depois de escolher a fonte.
-            if (!match || _hasMultipleSources(match)) { stale?.remove(); return; }
+            if (!match || match.available === false || _hasMultipleSources(match)) { stale?.remove(); return; }
             if (stale) return; // já injetado
 
             const sport  = _sportOf(match);
@@ -617,6 +618,7 @@ const RequestModule = (() => {
     function _injectModalButton(match, host) {
         const scoreEl = host || document.getElementById('modalScore');
         if (!scoreEl) return;
+        if (match.available === false || (match.id === match.game_id && _hasMultipleSources(match))) { document.getElementById('modalAddBtnWrap')?.remove(); return; }
 
         const sport = _sportOf(match);
 

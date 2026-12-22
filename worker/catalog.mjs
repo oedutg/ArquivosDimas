@@ -4,41 +4,45 @@ const err=(error,status=400)=>json({error},status);
 const safe=(v,n=300)=>String(v??'').replace(/[<>]/g,'').trim().slice(0,n);
 const norm=v=>safe(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const url=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&!/["'<>]/.test(v)?u.href:'';}catch{return '';}};
-const publicCols='id,game_id,station,origin,commentary,quality,audio,duration,file_size,bitrate,notes';
+const publicCols='id,game_id,station,origin,commentary,quality,audio,duration,file_size,bitrate,notes,active';
 const active='EXISTS (SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND s.active=1)';
 const rows=async(db,sql,args=[]) => (await db.prepare(sql).bind(...args).all()).results;
 const score=g=>({fullTime:{home:g.home_goals,away:g.away_goals}});
 function metadata(g){try{return JSON.parse(g.metadata)||{};}catch{return {};}}
-function source(s){return {id:s.id,station:{name:s.station,origem:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio};}
+const localTeams=Object.fromEntries(['brasil','argentina','espanha','atletico-mg','athletico','bahia','botafogo','chapecoense','corinthians','coritiba','cruzeiro','flamengo','fluminense','gremio','internacional','mirassol','palmeiras','red_bull_bragantino','remo','santos','são_paulo','vasco','vitoria'].map(n=>[norm(n),'/teams_logos/'+encodeURIComponent(n)+'.svg']));
+localTeams.rbbragantino=localTeams.redbullbragantino;
+const teamLogo=name=>localTeams[norm(name)]||'';
+function source(s){return {id:s.id,available:!!s.active,station:{name:s.station,origem:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio};}
 function item(g,ss,selected){
- const m=metadata(g),s=selected||ss[0]||{};
- return {id:selected?s.id:g.id,game_id:g.id,sport:'football',utcDate:g.date,date:g.date,
- home_team:{name:g.home,goals:g.home_goals,logo:m.home_logo||''},away_team:{name:g.away,goals:g.away_goals,logo:m.away_logo||''},
+ const m=metadata(g),s=selected||ss.find(s=>s.active)||ss[0]||{};
+ return {id:selected?s.id:g.id,game_id:g.id,sport:'football',available:selected?!!selected.active:ss.some(s=>s.active),utcDate:g.date,date:g.date,
+ home_team:{name:g.home,goals:g.home_goals,logo:m.home_logo||teamLogo(g.home)},away_team:{name:g.away,goals:g.away_goals,logo:m.away_logo||teamLogo(g.away)},
  competition:{name:g.competition,phase:g.phase,logo:m.competition_logo||''},championship:{name:g.competition,phase:g.phase},score:score(g),
  station:source(s).station,technical_details:{video_quality:s.quality,audio_format:s.audio,duration:s.duration,file_size:s.file_size,video_bitrate:s.bitrate},
  additional_info:(s.notes||'').replace(/https?:\/\/\S+/gi,''),sources:ss.map(source),has_embed_video:false};
 }
 async function sources(db,ids,priv=false){
  if(!ids.length)return [];
- return rows(db,'SELECT '+(priv?'*':publicCols)+' FROM owner_catalog_sources WHERE game_id IN ('+ids.map(()=>'?').join(',')+')'+(priv?'':' AND active=1')+' ORDER BY id',ids);
+ return rows(db,'SELECT '+(priv?'*':publicCols)+' FROM owner_catalog_sources WHERE game_id IN ('+ids.map(()=>'?').join(',')+')'+' ORDER BY id',ids);
 }
 async function listing(db,p,priv=false,history=false){
  const page=Math.max(1,Math.min(10000,Number(p.get('page'))||1)),size=Math.max(1,Math.min(100,Number(p.get('max_items')||p.get('limit'))||52));
- let where=priv?['1=1']:[active],a=[];
+ let where=['1=1'],a=[];
  const q=safe(p.get('q')||p.get('search'),150);
  if(q){where.push("(g.home||' '||g.away||' '||g.competition||' '||g.date||' '||g.id LIKE ? OR EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND (s.station LIKE ? OR s.id LIKE ?)))");a.push('%'+q+'%','%'+q+'%','%'+q+'%');}
  if(p.get('team')){where.push('(g.home=? COLLATE NOCASE OR g.away=? COLLATE NOCASE)');a.push(p.get('team'),p.get('team'));}
  if(p.get('competition')||p.get('championship')){where.push('g.competition=? COLLATE NOCASE');a.push(p.get('competition')||p.get('championship'));}
- if(p.get('commentary')){where.push('EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND s.active=1 AND s.commentary LIKE ?)');a.push('%'+p.get('commentary')+'%');}
+ if(p.get('commentary')){where.push('EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND s.commentary LIKE ?)');a.push('%'+p.get('commentary')+'%');}
  if(history){where.push("substr(g.date,6)=?");a.push(new Date().toISOString().slice(5,10));}
  const clause=where.join(' AND '), total=(await db.prepare('SELECT count(*) AS n FROM owner_catalog_games g WHERE '+clause).bind(...a).first()).n;
+ const stats=await db.prepare("SELECT count(*) AS total_files,coalesce(sum(s.file_size),0) AS total_size,coalesce(sum(CASE WHEN s.duration GLOB '*:*:??' THEN cast(substr(s.duration,1,instr(s.duration,':')-1) AS INTEGER)*3600+cast(substr(s.duration,-5,2) AS INTEGER)*60+cast(substr(s.duration,-2) AS INTEGER) ELSE 0 END),0) AS total_duration FROM owner_catalog_sources s JOIN owner_catalog_games g ON g.id=s.game_id WHERE "+clause).bind(...a).first();
  const games=await rows(db,'SELECT g.* FROM owner_catalog_games g WHERE '+clause+' ORDER BY date DESC,id LIMIT ? OFFSET ?', [...a,size,(page-1)*size]);
  const ss=await sources(db,games.map(g=>g.id),priv),group=new Map();
  for(const s of ss){if(!group.has(s.game_id))group.set(s.game_id,[]);group.get(s.game_id).push(s);}
- return {success:true,data:games.map(g=>priv?{...g,sources:group.get(g.id)||[]}:item(g,group.get(g.id)||[])),pagination:{current_page:page,total_pages:Math.max(1,Math.ceil(total/size)),items_per_page:size,total_items:total}};
+ return {success:true,...stats,data:games.map(g=>priv?{...g,sources:group.get(g.id)||[]}:item(g,group.get(g.id)||[])),pagination:{current_page:page,total_pages:Math.max(1,Math.ceil(total/size)),items_per_page:size,total_items:total}};
 }
 async function get(db,id,priv=false){
- const g=await db.prepare('SELECT * FROM owner_catalog_games WHERE id=? OR id=(SELECT game_id FROM owner_catalog_sources WHERE id=? '+(priv?'':'AND active=1')+')').bind(id,id).first();
+ const g=await db.prepare('SELECT * FROM owner_catalog_games WHERE id=? OR id=(SELECT game_id FROM owner_catalog_sources WHERE id=? '+''+')').bind(id,id).first();
  if(!g)return null;
  const ss=await sources(db,[g.id],priv);
  if(!priv&&!ss.length)return null;
@@ -50,7 +54,7 @@ export async function catalogPublic(r,env,path,method){
  const sub=path.slice(base.length),p=new URL(r.url).searchParams,db=env.DB;
  if(sub==='/changelog')return json({success:true,data:[],pagination:{total_items:0,total_pages:1,current_page:1}});
  if(sub.startsWith('/directory/')){
-  const kind=sub.split('/').pop(), queries={teams:"SELECT name,count(*) matches FROM (SELECT home name FROM owner_catalog_games g WHERE "+active+" UNION ALL SELECT away name FROM owner_catalog_games g WHERE "+active+") GROUP BY name",competitions:"SELECT competition name,count(*) matches FROM owner_catalog_games g WHERE "+active+" GROUP BY competition",commentary:"SELECT commentary name,count(DISTINCT game_id) matches FROM owner_catalog_sources WHERE active=1 GROUP BY commentary"};
+  const kind=sub.split('/').pop(), queries={teams:"SELECT name,count(*) matches FROM (SELECT home name FROM owner_catalog_games g WHERE 1=1 UNION ALL SELECT away name FROM owner_catalog_games g WHERE 1=1) GROUP BY name",competitions:"SELECT competition name,count(*) matches FROM owner_catalog_games g WHERE 1=1 GROUP BY competition",commentary:"SELECT commentary name,count(DISTINCT game_id) matches FROM owner_catalog_sources GROUP BY commentary"};
   if(!queries[kind])return err('Não encontrado',404);
   return json({items:(await rows(db,queries[kind])).filter(x=>x.name).map(x=>({...x,sport:'football'}))});
  }
@@ -109,7 +113,7 @@ export async function catalogOrderItems(env,items){
  const out=[];
  for(const i of items){
   const f=await get(env.DB,i.id);
-  if(!f||i.sport!=='football'||(!f.selected&&f.ss.length!==1))throw Error('Selecione uma fonte disponível do nosso acervo.');
+  if(!f||i.sport!=='football'||(!f.selected&&f.ss.length!==1)||!(f.selected||f.ss[0])?.active)throw Error('Selecione uma fonte disponível do nosso acervo.');
   const s=f.selected||f.ss[0],g=f.g;
   const priv=await env.DB.prepare('SELECT private_url FROM owner_catalog_sources WHERE id=? AND active=1').bind(s.id).first();
   out.push({...i,id:s.id,label:g.home+' '+(g.home_goals??'')+' × '+(g.away_goals??'')+' '+g.away,date:g.date,meta:[g.competition,g.phase,s.station].filter(Boolean).join(' · '),station:s.station,link:priv?.private_url?{url:priv.private_url,disabled:true,expiresAt:null}:null});

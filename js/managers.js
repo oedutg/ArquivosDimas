@@ -101,8 +101,7 @@ const CardAdapters = {
                     ? { value: sources.length, label: LanguageManager.t('sourcesCount') } : null,
                 stationLogo: (sources && sources.length > 1) ? '' : station.logo,
                 stationName: station.name,
-                badges: [tech.video_quality, LanguageManager.translateText(tech.audio_format) ?? '']
-                    .filter((b, i) => i === 1 || b)
+                badges: [tech.video_quality, LanguageManager.translateText(tech.audio_format) ?? '', item.available === false ? 'Indisponível' : ''].filter(Boolean)
             },
             sourcesList: sources,
             onClick: this._defaultClick(item, sport, sources)
@@ -272,7 +271,7 @@ const CardManager = {
             .filter(Boolean).join(' ');
         card.onclick = vm.onClick;
 
-        const statusBadge = vm.status === 'pending'
+        const statusBadge = item.available === false ? '<span class="match-status">Fonte indisponível</span>' : vm.status === 'pending'
             ? `<span class="match-status">${LanguageManager.t('pendingMatch')}</span>` : '';
 
         const h = vm.header;
@@ -308,7 +307,7 @@ const CardManager = {
         const f = vm.footer;
         const logo = f.stationLogo
             ? `<img src="${f.stationLogo}" alt="${Utils.escapeHtml(f.stationName || '')}" class="broadcaster-logo${noFilterLogos.includes(f.stationLogo) ? ' no-filter' : ''}" onerror="this.style.display='none'">`
-            : '<div></div>';
+            : (f.stationName && !f.count ? '<span class="broadcaster-name">'+Utils.escapeHtml(f.stationName)+'</span>' : '<div></div>');
         const right = f.count
             ? `<div class="sources-count-badge" title="${f.count.value} ${Utils.escapeHtml(f.count.label || '')}">
                    <span class="sources-count-value">${f.count.value}</span>
@@ -369,7 +368,7 @@ const SourcePicker = {
                 <ul class="source-picker-list" id="sourcePickerList">
                     ${sources.map(src => {
                         const name = src.station?.name || `#${src.id}`;
-                        const meta = [src.video_quality, src.audio_format, src.station?.commentary].filter(v => !Utils.isBlank(v)).map(esc).join(' · ');
+                        const meta = [src.video_quality, src.audio_format, src.station?.commentary,src.available === false ? 'Indisponível' : ''].filter(v => !Utils.isBlank(v)).map(esc).join(' · ');
                         return `<li><button type="button" class="source-picker-item" data-source-id="${esc(src.id)}">
                             <span class="source-picker-logo">${src.station?.logo
                                 ? `<img src="${esc(src.station.logo)}" alt="" class="broadcaster-logo no-filter" onerror="this.style.display='none'">`
