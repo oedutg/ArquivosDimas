@@ -114,6 +114,7 @@
                             <svg viewBox="0 0 12 12"><path d="M1.5 2.5h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zm5 1.5v4h3.5V4z"/></svg>
                         </span> Banners
                     </button>
+                    <a class="adm-nav-item" href="/admin-local" style="text-decoration:none">Eventos do acervo</a>
                     <div class="adm-nav-divider"></div>
                     <button type="button" class="adm-nav-item mt-auto" onclick="admLogout()">
                         <span class="adm-nav-icon">
@@ -780,6 +781,7 @@
     <script src="js/translation.js"></script>
     <script src="js/utils.js"></script>
     <script src="js/auth.js"></script>
+    <script src="js/admin-owner.js"></script>
     <script src="js/ui-components.js"></script>
     <script src="js/banner.js"></script>
     <script src="js/admin-banners.js"></script>
@@ -1379,7 +1381,7 @@ const ADM_CFG = {
     paymentsBase:   CONFIG.PAYMENTS_API_BASE || 'https://payments.limaalef.com',
 };
 
-const session   = Auth.admin;
+const session   = OwnerAdmin;
 AdminBanners.init();
 AdminBrowse.init();
 AdminDownloads.init({
@@ -1409,6 +1411,7 @@ let filterQuery  = '';
 
 // ── Navegação da sidebar ───────────────────────────────────────────────────
 function switchPanel(name) {
+    if (['mp-settings','paypal-settings','user-pricing'].includes(name)) { notify('Integração de pagamentos própria ainda não configurada.', 'warning'); return; }
     document.querySelectorAll('.adm-panel').forEach(p => p.classList.remove('active'));
     document.querySelectorAll('.adm-nav-item').forEach(n => n.classList.remove('active'));
     document.getElementById(`panel-${name}`)?.classList.add('active');
@@ -1444,7 +1447,7 @@ function admLogout() {
 const admFetch = (url, options) => session.fetch(url, options);
 
 function showDashboard() {
-    const name = session.user?.name || '';
+    const name = session.user?.name || session.user?.email || '';
 
     document.getElementById('adm-auth').classList.add('is-hidden');
     document.getElementById('adm-dashboard').classList.remove('is-hidden');
@@ -1471,7 +1474,7 @@ function showDashboard() {
     const m = location.hash.match(/^#order=(.+)$/);
     if (m) openOrder(decodeURIComponent(m[1]));
 }
-if (session.restore()) showDashboard();
+session.restore().then(ok => { if (ok) showDashboard(); else session.login({onSuccess:showDashboard}); });
 
 // ── Carregar pedidos ───────────────────────────────────────────────────────
 async function loadOrders() {
@@ -1482,6 +1485,7 @@ async function loadOrders() {
         const res = await admFetch(`${ADM_CFG.apiBase}/admin/orders`);
         if (res.status === 401 || res.status === 403) return; // sessão encerrada pelo Auth
         const d = await res.json();
+        if (!res.ok) throw new Error(d.error || 'Não foi possível carregar pedidos');
         allOrders = d.orders || [];
         renderTable(); updateStats();
     } catch(e) { document.getElementById('adm-loading').textContent = '⚠ Erro: ' + e.message; }
