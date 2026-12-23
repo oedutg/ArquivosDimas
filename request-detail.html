@@ -489,7 +489,6 @@ function renderCpfStep() {
     const amount = Number(value?.amount);
     if (!value || !Number.isFinite(amount) || amount <= 0) return `<div class="rd-hint">Valor indisponível. Atualize o pedido antes de pagar.</div><a class="button button--block" href="my-requests.html">Cancelar</a>`;
     return `
-    ${kv(t('requestPaymentAmountLabel'), esc(fmtMoney(amount, value.currency || 'BRL')))}
     <div class="rd-cpf">
         <label class="rd-label" for="rd-cpf-input">${t('requestCPFPayer')}</label>
         <input id="rd-cpf-input" class="field field--comfortable field--on-surface" maxlength="14"
