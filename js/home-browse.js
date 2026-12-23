@@ -33,9 +33,9 @@ const HomeBrowse = (() => {
             const res = await fetch(CONFIG.HOME_BROWSE_API_BASE, { headers: { Accept: 'application/json' } });
             if (!res.ok) return;
             const data = await res.json();
-            fill('clubsList', 'team', data.teams);
+            fill('clubsList', 'team', data.teams, true);
             fill('compList', 'competition', data.competitions, true);
-            fill('commentList', 'commentary', data.commentary);
+            fill('commentList', 'commentary', data.commentary, true);
         } catch { /* mantém o conteúdo estático */ }
     }
 

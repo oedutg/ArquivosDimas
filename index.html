@@ -126,7 +126,7 @@
                     <div class="browse-col-main">
 
                         <!-- Clubs -->
-                        <div class="browse-sub-section">
+                        <div class="browse-sub-section" id="clubsSection" hidden>
                             <div class="home-section-header">
                                 <div class="home-section-header-title">
                                     <p class="home-section-title" data-i18n="sectionClubsTitle"></p>
@@ -138,145 +138,7 @@
                                 </div>
                             </div>
                             <div class="browse-scroll-wrapper">
-                                <div class="browse-scroll-list" id="clubsList">
-                                    <a href="/detail.html?type=team&q=Brasil" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/brasil.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Brasil</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Argentina" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/argentina.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Argentina</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Espanha" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/espanha.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Espanha</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Atlético-MG" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/atletico-mg.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Atlético-MG</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Athletico-PR" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/athletico.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Athletico</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Bahia" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/bahia.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Bahia</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Botafogo" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/botafogo.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Botafogo</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Chapecoense" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/chapecoense.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Chapecoense</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Corinthians" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/corinthians.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Corinthians</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Coritiba" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/coritiba.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Coritiba</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Cruzeiro" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/cruzeiro.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Cruzeiro</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Flamengo" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/flamengo.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Flamengo</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Fluminense" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/fluminense.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Fluminense</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Grêmio" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/gremio.svg" class="browse-team-logo" onerror="this.style.display='none'"></div>
-                                        <span class="browse-badge-name">Grêmio</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Internacional" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/internacional.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Internacional</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Mirassol" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/mirassol.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Mirassol</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Palmeiras" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/palmeiras.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Palmeiras</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Red+Bull+Bragantino" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/red_bull_bragantino.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Red Bull Bragantino</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Remo" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/remo.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Remo</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Santos" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/santos.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Santos</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=São+Paulo" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/são_paulo.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">São Paulo</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Vasco" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/vasco.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Vasco</span>
-                                    </a>
-                                    <a href="/detail.html?type=team&q=Vitória" class="browse-badge-card">
-                                        <div class="browse-badge-circle">
-                                            <img src="teams_logos/vitoria.svg" class="browse-team-logo" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Vitória</span>
-                                    </a>
-                                </div>
+                                <div class="browse-scroll-list" id="clubsList"></div>
                             </div>
                         </div>
 
@@ -303,7 +165,7 @@
                         <div class="browse-sub-divider"></div>
 
                         <!-- Commentors -->
-                        <div class="browse-sub-section">
+                        <div class="browse-sub-section" id="commentSection" hidden>
                             <div class="home-section-header">
                                 <div class="home-section-header-title">
                                     <p class="home-section-title" data-i18n="sectionCommentorsTitle"></p>
@@ -315,110 +177,7 @@
                                 </div>
                             </div>
                             <div class="browse-scroll-wrapper">
-                                <div class="browse-scroll-list list-overflow" id="commentList">
-                                    <a href="/detail.html?type=commentary&q=Cléber+Machado" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/cleber_machado.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Cléber Machado</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Everaldo+Marques" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/everaldo_marques.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Everaldo Marques</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Galvão+Bueno" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/galvao_bueno.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Galvão Bueno</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Gustavo+Villani" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/gustavo_villani.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Gustavo Villani</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Isabelly+Morais" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/isabelly_morais.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Isabelly Morais</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Jader+Rocha" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/jader_rocha.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Jader Rocha</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Letícia+Pinho" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/leticia_pinho.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Letícia Pinho</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Luís+Felipe+Freitas" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/luis_felipe_freitas.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Luís Felipe Freitas</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Luís+Roberto" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/luis_roberto.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Luís Roberto</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Luiz+Carlos+Jr." class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/luiz_carlos_jr.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Luiz Carlos Jr</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Milton+Leite" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/milton_leite.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Milton Leite</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Natália+Lara" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/natalia_lara.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Natália Lara</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Paulo+Andrade" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/paulo_andrade.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Paulo Andrade</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Renata+Silveira" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/renata_silveira.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Renata Silveira</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Rômulo+Mendonça" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/romulo_mendonca.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Rômulo Mendonça</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Tiago+Leifert" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/tiago_leifert.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Tiago Leifert</span>
-                                    </a>
-                                    <a href="/detail.html?type=commentary&q=Vinícius+Rodrigues" class="browse-badge-card">
-                                        <div class="browse-badge-circle circle-overflow">
-                                            <img src="people_icon/vinicius_rodrigues.png" class="browse-team-logo image-overflow" onerror="this.style.display='none'">
-                                        </div>
-                                        <span class="browse-badge-name">Tiago Leifert</span>
-                                    </a>
-                                </div>
+                                <div class="browse-scroll-list list-overflow" id="commentList"></div>
                             </div>
                         </div>
                     </div>
@@ -469,7 +228,7 @@
     <script src="js/api_service.js"></script>
     <script src="js/managers.js?v=sports1"></script>
     <script src="js/banner.js"></script>
-    <script src="js/home-browse.js?v=hubs4"></script>
+    <script src="js/home-browse.js?v=hubs6"></script>
     <script src="js/index.js?v=hubs5"></script>
     <script src="js/auth.js?v=5"></script>
     <script src="js/request.js?v=sports1"></script>
