@@ -344,15 +344,26 @@ async function testPaymentConnection(env,slot,origin){
  }
  if(!x.client_id||!x.client_secret)return error('Salve as credenciais deste ambiente primeiro.',400);
  const host=slot==='sandbox'?'https://api-m.sandbox.paypal.com':'https://api-m.paypal.com';
- const token=await fetch(host+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+btoa(x.client_id+':'+x.client_secret),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',redirect:'error',signal:AbortSignal.timeout(10000)});
- if(!token.ok)return error('O PayPal não aceitou as credenciais ou está indisponível.',422);
- const access=(await token.json()).access_token;
- if(!access)return error('Resposta de autenticação PayPal inválida.',502);
+ let token;
+ try{
+  token=await fetch(host+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+btoa(x.client_id+':'+x.client_secret),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:'grant_type=client_credentials',redirect:'manual',signal:AbortSignal.timeout(15000)});
+ }catch(e){return error(e?.name==='TimeoutError'||e?.name==='AbortError'?'PayPal não respondeu em 15 segundos. Tente novamente.':'O Worker não conseguiu conectar à API do PayPal. Tente novamente.',502);}
+ if(token.status===401||token.status===403)return error('PayPal recusou as credenciais (HTTP '+token.status+'). Confira Client ID, Client Secret e ambiente.',422);
+ if(token.status===429)return error('Limite de consultas do PayPal. Tente novamente mais tarde.',429);
+ if(!token.ok)return error('API de autenticação PayPal retornou HTTP '+token.status+'. Tente novamente.',502);
+ let access;
+ try{access=(await token.json()).access_token;}catch{return error('Resposta de autenticação PayPal inválida.',502);}
+ if(typeof access!=='string'||!access)return error('Resposta de autenticação PayPal inválida.',502);
  if(!x.webhook_id)return json({ok:true,webhook:'not_set'});
- const wh=await fetch(host+'/v1/notifications/webhooks/'+encodeURIComponent(x.webhook_id),{headers:{Authorization:'Bearer '+access},redirect:'error',signal:AbortSignal.timeout(10000)});
+ let wh;
+ try{wh=await fetch(host+'/v1/notifications/webhooks/'+encodeURIComponent(x.webhook_id),{headers:{Authorization:'Bearer '+access,Accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(15000)});}
+ catch{return error('Credenciais aceitas, mas o Worker não conseguiu consultar o webhook.',502);}
  if(wh.status===404)return json({ok:true,webhook:'not_found'});
- if(!wh.ok)return error('Credenciais aceitas, mas não foi possível consultar o webhook.',502);
- const info=await wh.json(),events=info.event_types||[];
+ if(!wh.ok)return error('Credenciais aceitas, mas a consulta do webhook retornou HTTP '+wh.status+'. Confira o Webhook ID e permissões.',wh.status===429?429:502);
+ let info;
+ try{info=await wh.json();}catch{return error('Credenciais aceitas, mas a resposta do webhook é inválida.',502);}
+ if(!info||typeof info!=='object'||!Array.isArray(info.event_types))return error('Credenciais aceitas, mas a resposta do webhook é inválida.',502);
+ const events=info.event_types;
  const names=events.map(e=>e.name);
  return json({ok:true,webhook:'ok',url_matches:info.url===origin+PREFIX+'/webhooks/paypal/'+slot,missing_events:names.includes('*')?[]:['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED'].filter(n=>!names.includes(n))});
 }
