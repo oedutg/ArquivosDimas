@@ -24,15 +24,10 @@ function renderRecentChanges(entries, limit) {
         const MAX_SHOWN = 3;
         const shown    = changes.slice(0, MAX_SHOWN);
         const overflow = changes.length - MAX_SHOWN;
-        const detailOf = c => {
-            const raw = String(c.description || '');
-            const extra = raw.includes(' · ') ? raw.split(' · ').slice(1).join(' · ') : '';
-            return extra || (c.timestamp ? Utils.formatDateTime(c.timestamp) : raw);
-        };
 
         const itemsHtml = shown.map(c => `
             <div class="cl-group-item">
-                <span class="cl-item-desc">${Utils.escapeHtml(detailOf(c))}</span>
+                <span class="cl-item-desc">${Utils.escapeHtml(c.description || 'ID ' + c.id)}</span>
                 <span class="cl-item-badge ${c.action}">${LanguageManager.t('action' + c.action.charAt(0).toUpperCase() + c.action.slice(1))}</span>
             </div>`).join('');
 
@@ -40,12 +35,9 @@ function renderRecentChanges(entries, limit) {
             ? `<div class="cl-group-overflow">+ ${overflow} ${LanguageManager.t('overflowSuffix')}</div>`
             : '';
 
-        const title = Utils.escapeHtml(entry.title || String((entry.changes?.[0]?.description) || '').split(' · ')[0]);
-
         return `
         <div class="cl-group">
             <div class="cl-group-header">
-                <strong class="cl-group-title">${title}</strong>
                 <div class="cl-group-pills">${pills || '<span class="pill pill-unchanged">0</span>'}</div>
                 <span class="cl-group-ts">${Utils.formatDateTime(entry.timestamp)}</span>
             </div>

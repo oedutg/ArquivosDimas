@@ -64,18 +64,12 @@ function changeRowHtml(change, slug) {
           ).join('')}</ul>`
         : '';
     const idBadge = `<span class="change-id">${change.id != null ? '#' + change.id : '—'}</span>`;
-    const text = `<span class="change-text">${Utils.escapeHtml(changeDetail(change))}</span>${fieldHtml}`;
+    const text = `<span class="change-text">${Utils.escapeHtml(change.description || '')}</span>${fieldHtml}`;
     // Itens removidos não têm mais página para abrir.
     const body = change.id != null && change.action !== 'removed'
         ? `<button type="button" class="change-desc change-id-link" data-match-id="${change.id}" data-slug="${slug}" title="${LanguageManager.t('viewDetails') || ''}">${text}</button>`
         : `<div class="change-desc">${text}</div>`;
     return `<div class="change-item">${idBadge}${body}</div>`;
-}
-
-function changeDetail(change) {
-    const raw = String(change.description || '');
-    const extra = raw.includes(' · ') ? raw.split(' · ').slice(1).join(' · ') : '';
-    return extra || (change.timestamp ? timeOfDay(change.timestamp) : raw);
 }
 
 function entryHtml(entry, index, isNew) {
@@ -102,13 +96,12 @@ function entryHtml(entry, index, isNew) {
         ? `<div class="no-changes-msg">${LanguageManager.t('cl_noChanges')}</div>`
         : sections || `<div class="no-changes-msg">${LanguageManager.t('cl_noChanges')}</div>`;
 
-    const gameTitle = Utils.escapeHtml(entry.title || String((entry.changes[0]?.description) || '').split(' · ')[0] || info.modeName);
     return `
     <article class="sync-entry${isNew ? ' sync-entry--new' : ''}" id="entry-${index}" style="--tint: var(--mode-${info.slug})">
         <button type="button" class="sync-entry-header" aria-expanded="false" aria-controls="entry-body-${index}" data-toggle="${index}">
             <span class="sync-entry-title">
                 <span class="mode-dot" aria-hidden="true"></span>
-                <span class="sync-mode-name">${gameTitle}</span>
+                <span class="sync-mode-name">${info.modeName}</span>
                 ${isNew ? `<span class="new-marker">${LanguageManager.t('cl_new')}</span>` : ''}
             </span>
             <span class="sync-summary-pills row-wrap">${counts || `<span class="change-count"><i></i>${LanguageManager.t('cl_unchanged')}</span>`}</span>
@@ -134,7 +127,18 @@ function renderTimeline() {
         return;
     }
 
-    content.innerHTML = items.map((entry, index) => entryHtml(entry, index, isNewEntry(entry))).join('');
+    let html = '';
+    let currentDay = null;
+    items.forEach((entry, index) => {
+        const key = dayKey(entry.timestamp);
+        if (key !== currentDay) {
+            if (currentDay !== null) html += '</section>';
+            html += `<section class="changelog-day"><h2 class="changelog-day-title">${dayLabel(entry.timestamp)}</h2>`;
+            currentDay = key;
+        }
+        html += entryHtml(entry, index, isNewEntry(entry));
+    });
+    content.innerHTML = html + '</section>';
 
     // Novidades: só faz sentido na primeira página, sem filtros, e depois da primeira visita.
     const fresh = items.filter(isNewEntry).length;

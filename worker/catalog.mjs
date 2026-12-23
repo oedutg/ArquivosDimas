@@ -18,6 +18,7 @@ function metadata(g){try{return JSON.parse(g.metadata)||{};}catch{return {};}}
 const directImage=v=>typeof v==='string'&&v.length<=1024&&/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)(?:\?[A-Za-z0-9._~%()+&=,;:@\/-]*)?$/i.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
 const galleryUrls=g=>{const a=metadata(g).gallery_urls;return Array.isArray(a)?[...new Set(a.filter(directImage))].slice(0,6):[];};
 const saoPauloDate=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date());
+const saoPauloDay=iso=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(iso));
 const modeOf=s=>s==='motor'?'motorsport':s==='multisport'||s==='carnaval'?s:'football';
 function gameLabel(g){
  if(g.sport==='motor'||g.sport==='multisport')return [g.phase||g.home,g.competition].filter(Boolean).join(' — ');
@@ -40,16 +41,22 @@ async function changelog(db,p){
  const page=Math.max(1,Math.min(10000,Number(p.get('page'))||1)),size=Math.max(1,Math.min(50,Number(p.get('limit'))||10));
  const mode=['football','multisport','motorsport','carnaval'].includes(p.get('mode'))?p.get('mode'):'';
  const where=mode?'WHERE mode=?':'',args=mode?[mode]:[];
- const total=(await db.prepare('SELECT count(DISTINCT game_id) AS n FROM owner_catalog_changelog '+where).bind(...args).first()).n;
- const games=await rows(db,'SELECT game_id FROM owner_catalog_changelog '+where+' GROUP BY game_id ORDER BY max(id) DESC LIMIT ? OFFSET ?',[...args,size,(page-1)*size]);
- const data=[];
- for(const g of games){
-  const events=await rows(db,'SELECT created_at,mode,action,public_id,description FROM owner_catalog_changelog WHERE game_id=? ORDER BY id DESC LIMIT 30',[g.game_id]);
-  const summary={added:0,modified:0,removed:0};
-  for(const r of events)if(Object.hasOwn(summary,r.action))summary[r.action]++;
-  const head=events[0]||{},title=String(head.description||'').split(' · ')[0];
-  data.push({timestamp:head.created_at,mode:head.mode,title,summary,changes:events.map(r=>({id:r.public_id,action:r.action,description:r.description,timestamp:r.created_at}))});
+ const all=await rows(db,'SELECT id,created_at,mode,action,game_id,public_id,description FROM owner_catalog_changelog '+where+' ORDER BY id DESC',args);
+ const groups=new Map();
+ for(const r of all){
+  const key=saoPauloDay(r.created_at)+'|'+r.mode;
+  let g=groups.get(key);
+  if(!g){g={timestamp:r.created_at,mode:r.mode,games:new Map()};groups.set(key,g);}
+  if(!g.games.has(r.game_id))g.games.set(r.game_id,r);
  }
+ const list=[...groups.values()];
+ const total=list.length,slice=list.slice((page-1)*size,page*size);
+ const data=slice.map(g=>{
+  const changes=[...g.games.values()].map(r=>({id:r.public_id,action:r.action,description:String(r.description||'').split(' · ')[0]}));
+  const summary={added:0,modified:0,removed:0};
+  for(const c of changes)if(Object.hasOwn(summary,c.action))summary[c.action]++;
+  return {timestamp:g.timestamp,mode:g.mode,summary,changes};
+ });
  return json({success:true,data,pagination:{current_page:page,total_pages:Math.max(1,Math.ceil(total/size)),items_per_page:size,total_items:total}});
 }
 async function saveGallery(r,db,g){
