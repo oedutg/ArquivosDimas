@@ -17,6 +17,8 @@ function metadata(g){try{return JSON.parse(g.metadata)||{};}catch{return {};}}
 // Only direct HTTPS image links are accepted; the Worker never fetches them.
 const directImage=v=>typeof v==='string'&&v.length<=1024&&/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)(?:\?[A-Za-z0-9._~%()+&=,;:@\/-]*)?$/i.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
 const galleryUrls=g=>{const a=metadata(g).gallery_urls;return Array.isArray(a)?[...new Set(a.filter(directImage))].slice(0,6):[];};
+const sourceGalleryUrls=(g,sourceId)=>{const map=metadata(g).source_gallery_urls;const a=map&&typeof map==='object'&&!Array.isArray(map)&&Object.hasOwn(map,sourceId)?map[sourceId]:null;return Array.isArray(a)?[...new Set(a.filter(directImage))].slice(0,6):[];};
+const sourceGalleryMap=(g,ss)=>Object.fromEntries(ss.map(s=>[s.id,sourceGalleryUrls(g,s.id)]));
 const saoPauloDate=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date());
 const saoPauloDay=iso=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(iso));
 const modeOf=s=>s==='motor'?'motorsport':s==='multisport'||s==='carnaval'?s:'football';
@@ -59,10 +61,21 @@ async function changelog(db,p){
  });
  return json({success:true,data,pagination:{current_page:page,total_pages:Math.max(1,Math.ceil(total/size)),items_per_page:size,total_items:total}});
 }
-async function saveGallery(r,db,g){
+async function saveGallery(r,db,g,ss=[]){
  let x;try{x=await r.json();}catch{return err('Dados inválidos.');}
- const images=x?.images,expected=x?.expected;
+ const images=x?.images,expected=x?.expected,sourceId=typeof x?.source_id==='string'&&x.source_id.trim()?x.source_id.trim():null;
  if(!Array.isArray(images)||images.length>6||!images.every(directImage)||new Set(images).size!==images.length)return err('Informe até 6 links diretos HTTPS de imagens, sem duplicatas.');
+ if(sourceId){
+  if(!ss.some(s=>s.id===sourceId))return err('Fonte inválida.');
+  const current=sourceGalleryUrls(g,sourceId);
+  if(!Array.isArray(expected)||JSON.stringify(expected)!==JSON.stringify(current))return err('A galeria da transmissão mudou. Recarregue e tente novamente.',409);
+  const jsonPath='$.source_gallery_urls.'+JSON.stringify(sourceId);
+  const patch=JSON.stringify({source_gallery_urls:{[sourceId]:images}});
+  const result=await db.prepare("UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=? AND coalesce(json_extract(metadata,?), '[]')=?").bind(patch,g.id,jsonPath,JSON.stringify(current)).run();
+  if(!result.meta.changes)return err('A galeria da transmissão mudou. Recarregue e tente novamente.',409);
+  await logChange(db,g,'modified');
+  return json({ok:true,source_id:sourceId,images});
+ }
  const current=galleryUrls(g);
  if(!Array.isArray(expected)||JSON.stringify(expected)!==JSON.stringify(current))return err('A galeria mudou. Recarregue e tente novamente.',409);
  const result=await db.prepare("UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=? AND coalesce(json_extract(metadata,'$.gallery_urls'),'[]')=?").bind(JSON.stringify({gallery_urls:images}),g.id,JSON.stringify(current)).run();
@@ -146,9 +159,11 @@ export async function catalogPublic(r,env,path,method){
  if(!m[2])return json(await listing(db,p,false,false,sport));
  if(!archiveSports.includes(sport)&&sport!=='all')return err('Evento não encontrado',404);
  const found=await get(db,m[2]);if(!found||(sport!=='all'&&found.g.sport!==sport))return err('Evento não encontrado',404);
- const data=item(found.g,found.ss,found.selected || (found.ss.length===1?found.ss[0]:undefined),true);
- const images=galleryUrls(found.g);
+const selectedSource=found.selected || (found.ss.length===1?found.ss[0]:undefined);
+ const data=item(found.g,found.ss,selectedSource,true);
+ const images=selectedSource?sourceGalleryUrls(found.g,selectedSource.id):galleryUrls(found.g);
  if(images.length){data.image=images;data.media={...(data.media||{}),image:images};}
+ else if(selectedSource){delete data.image;if(data.media)delete data.media.image;}
  return json({success:true,data});
 }
 async function enrich(db,g,id){
@@ -262,8 +277,8 @@ export async function catalogAdmin(r,env,path,method){
  const m=path.slice(admin.length).match(/^\/([a-zA-Z0-9-]+)(?:\/(sources|enrich|images))?$/);
  if(!m)return err('Não encontrado',404);
  const f=await get(db,m[1],true);if(!f)return err('Jogo não encontrado',404);
- if(method==='GET'&&!m[2])return json({game:f.g,sources:f.ss,images:galleryUrls(f.g)});
- if(method==='PUT'&&m[2]==='images')return saveGallery(r,db,f.g);
+ if(method==='GET'&&!m[2])return json({game:f.g,sources:f.ss,images:galleryUrls(f.g),source_images:sourceGalleryMap(f.g,f.ss)});
+ if(method==='PUT'&&m[2]==='images')return saveGallery(r,db,f.g,f.ss);
  if(method==='PATCH'&&!m[2]){
   const x=await r.json(),k=x.field,v=x.value;
   if(Object.hasOwn(logoFields,k)){
