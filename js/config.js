@@ -27,7 +27,7 @@ const CONFIG = {
     GOOGLE_CLIENT_ID:  null, // fornecido pelo Worker durante o login
     CHANGELOG_URL:     location.origin + '/api/owner/catalog/changelog',
     CONTEXT_API_URL:   location.origin + '/api/owner/catalog/archive/matches?', 
-    IMAGE_CONTENT_URL: 'https://img.limaalef.com/',
+    IMAGE_CONTENT_URL: 'https://arquivos.arthurdimas.com.br/',
     DEFAULT_ITEMS_PER_PAGE: 52,
     currentSport: 'football',
 };
