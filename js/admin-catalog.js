@@ -130,16 +130,18 @@ const AdminCatalog=(()=>{
 
 
  const directImg=v=>typeof v==='string'&&v.length<=1024&&/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)(?:\?[A-Za-z0-9._~%()+&=,;:@\/-]*)?$/i.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
- function galleryEditor(box,images,id){
-  images=images.filter(directImg);
-  const c=group('Imagens da partida',box,'gallery','<strong>Imagens da partida</strong><span class="cat-group-value">'+images.length+' de 6</span><span class="cat-expand" aria-hidden="true">⌄</span>');
-  note(c,'Adicione links diretos de imagens. A primeira imagem é a capa.');
+ function galleryEditor(box,images,id,source=null){
+  images=(Array.isArray(images)?images:[]).filter(directImg);
+  const title=source?'Imagens da transmissão':'Imagens da partida';
+  const key=source?'source-gallery:'+source.id:'gallery';
+  const c=group(title,box,key,'<strong>'+title+'</strong><span class="cat-group-value">'+images.length+' de 6</span><span class="cat-expand" aria-hidden="true">⌄</span>');
+  note(c,source?'Links diretos HTTPS desta transmissão. Não usa a galeria geral nem imagens de outro canal. A primeira imagem é a capa.':'Adicione links diretos de imagens. A primeira imagem é a capa.');
   const feedback=document.createElement('p');feedback.className='cat-note';feedback.setAttribute('role','status');c.append(feedback);
   const path='/'+encodeURIComponent(id)+'/images';
-  const saveImages=async order=>{if(editing){message('Salve ou cancele a edição atual.');return;}editing=c;c.querySelectorAll('button,input').forEach(x=>x.disabled=true);try{await api(path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({images:order,expected:images})});if(c.isConnected&&game?.id===id){await open(id);message('Imagens atualizadas.');}}catch(e){if(c.isConnected&&game?.id===id){await open(id);message(e.message);}}finally{if(editing===c)editing=null;}};
+  const saveImages=async order=>{if(editing){message('Salve ou cancele a edição atual.');return;}editing=c;c.querySelectorAll('button,input').forEach(x=>x.disabled=true);try{const payload=source?{source_id:source.id,images:order,expected:images}:{images:order,expected:images};await api(path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});if(c.isConnected&&game?.id===id){await open(id);message(source?'Imagens da transmissão atualizadas.':'Imagens atualizadas.');}}catch(e){if(c.isConnected&&game?.id===id){await open(id);message(e.message);}}finally{if(editing===c)editing=null;}};
   const list=document.createElement('div');list.className='cat-image-list';c.append(list);
   images.forEach((url,index)=>{
-   const row=document.createElement('div');row.className='cat-image-row';const preview=document.createElement('img');preview.src=url;preview.alt=index===0?'Capa da partida':'Imagem '+(index+1);preview.loading='lazy';preview.referrerPolicy='no-referrer';row.append(preview);
+   const row=document.createElement('div');row.className='cat-image-row';const preview=document.createElement('img');preview.src=url;preview.alt=index===0?(source?'Capa da transmissão':'Capa da partida'):'Imagem '+(index+1);preview.loading='lazy';preview.referrerPolicy='no-referrer';row.append(preview);
    const name=document.createElement('strong');name.textContent=index===0?'Capa principal':'Imagem '+(index+1);row.append(name);
    const actions=document.createElement('div');actions.className='cat-image-actions';
    const cover=button('Definir capa');cover.disabled=index===0;cover.onclick=()=>saveImages([url,...images.filter(x=>x!==url)]);
@@ -196,7 +198,10 @@ const AdminCatalog=(()=>{
    field(c,'Logo da emissora (URL)',meta.source_logo_overrides?.[s.id]||'','url',v=>save('/sources',{id:s.id,field:'station_logo_url',value:v.trim()}));
    note(c,'Vazio: usa a logo automática da emissora.');
    field(c,'Preço da fonte (R$)',decimal(meta.source_prices?.[s.id]),'price',v=>save('/sources',{id:s.id,field:'price_cents',value:price(v)}));
-   note(c,'Vazio: herda o preço do jogo ou o valor padrão.');return;
+   note(c,'Vazio: herda o preço do jogo ou o valor padrão.');
+   const srcImages=Array.isArray(meta.source_gallery_urls?.[s.id])?meta.source_gallery_urls[s.id]:[];
+   galleryEditor(c,srcImages,game.id,s);
+   return;
   }
   editing=c;
   note(c,'O ID público será gerado automaticamente e poderá ser editado após salvar.');
