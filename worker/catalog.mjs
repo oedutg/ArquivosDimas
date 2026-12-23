@@ -12,6 +12,20 @@ const priceOf=v=>validPrice(v)?v:null;
 const sourcePrice=(m,id)=>priceOf(m.source_prices?.[id])??priceOf(m.price_cents);
 const score=g=>({fullTime:{home:g.home_goals,away:g.away_goals}});
 function metadata(g){try{return JSON.parse(g.metadata)||{};}catch{return {};}}
+
+// Only direct HTTPS ImgBB image links are accepted; the Worker never fetches them.
+const directImage=v=>typeof v==='string'&&v.length<=1024&&/^https:\/\/i\.ibb\.co\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)$/i.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
+const galleryUrls=g=>{const a=metadata(g).gallery_urls;return Array.isArray(a)?[...new Set(a.filter(directImage))].slice(0,6):[];};
+async function saveGallery(r,db,g){
+ let x;try{x=await r.json();}catch{return err('Dados inválidos.');}
+ const images=x?.images,expected=x?.expected;
+ if(!Array.isArray(images)||images.length>6||!images.every(directImage)||new Set(images).size!==images.length)return err('Informe até 6 links diretos HTTPS do ImgBB, sem duplicatas.');
+ const current=galleryUrls(g);
+ if(!Array.isArray(expected)||JSON.stringify(expected)!==JSON.stringify(current))return err('A galeria mudou. Recarregue e tente novamente.',409);
+ const result=await db.prepare("UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=? AND coalesce(json_extract(metadata,'$.gallery_urls'),'[]')=?").bind(JSON.stringify({gallery_urls:images}),g.id,JSON.stringify(current)).run();
+ if(!result.meta.changes)return err('A galeria mudou. Recarregue e tente novamente.',409);
+ return json({ok:true,images});
+}
 const localTeams=Object.fromEntries(['brasil','argentina','espanha','atletico-mg','athletico','bahia','botafogo','chapecoense','corinthians','coritiba','cruzeiro','flamengo','fluminense','gremio','internacional','mirassol','palmeiras','red_bull_bragantino','remo','santos','são_paulo','vasco','vitoria'].map(n=>[norm(n),'/teams_logos/'+encodeURIComponent(n)+'.svg']));
 localTeams.rbbragantino=localTeams.redbullbragantino;
 const teamLogo=name=>localTeams[norm(name)]||'';
@@ -70,8 +84,10 @@ export async function catalogPublic(r,env,path,method){
  if(!['football','all'].includes(m[1]))return json({success:true,data:[],pagination:{total_items:0,total_pages:1,current_page:1}});
  if(!m[2])return json(await listing(db,p));
  const found=await get(db,m[2]);if(!found)return err('Jogo não encontrado',404);
- if(m[3])return json({success:true,data:item(found.g,found.ss,found.selected || (found.ss.length===1?found.ss[0]:undefined),true)});
- return json({success:true,data:item(found.g,found.ss,found.selected || (found.ss.length===1?found.ss[0]:undefined),true)});
+ const data=item(found.g,found.ss,found.selected || (found.ss.length===1?found.ss[0]:undefined),true);
+ const images=galleryUrls(found.g);
+ if(images.length){data.image=images;data.media={...(data.media||{}),image:images};}
+ return json({success:true,data});
 }
 async function enrich(db,g,id){
  const u=new URL('https://api-archive.limaalef.com/v2/matches/football/'+(id?encodeURIComponent(id):''));
@@ -154,10 +170,11 @@ export async function catalogAdmin(r,env,path,method){
  if(path===admin&&method==='GET')return json(await listing(db,p,true));
  if(path===admin&&method==='POST')return createGame(r,db);
  if(path===admin+'/search-external'&&method==='GET')return searchExternal(p);
- const m=path.slice(admin.length).match(/^\/([a-zA-Z0-9-]+)(?:\/(sources|enrich))?$/);
+ const m=path.slice(admin.length).match(/^\/([a-zA-Z0-9-]+)(?:\/(sources|enrich|images))?$/);
  if(!m)return err('Não encontrado',404);
  const f=await get(db,m[1],true);if(!f)return err('Jogo não encontrado',404);
- if(method==='GET'&&!m[2])return json({game:f.g,sources:f.ss});
+ if(method==='GET'&&!m[2])return json({game:f.g,sources:f.ss,images:galleryUrls(f.g)});
+ if(method==='PUT'&&m[2]==='images')return saveGallery(r,db,f.g);
  if(method==='PATCH'&&!m[2]){
   const x=await r.json(),k=x.field,v=x.value;
   if(k==='price_cents'){

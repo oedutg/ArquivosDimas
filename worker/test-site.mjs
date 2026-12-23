@@ -182,6 +182,27 @@ assert.equal((await ppWebhook()).status,200);assert.equal((await ppWebhook()).st
 assert.equal((await (await req('/orders/'+liveId,'GET',undefined,b)).json()).access.paid,true);
 assert.equal((await req('/download/owner/'+liveId+'/0','GET',undefined,b)).status,302);
 // Individual Pix prices are validated, resolved in the Worker and snapshotted in the order.
+
+const gal='/admin/catalog/game/images', image1='https://i.ibb.co/test/one.jpg',image2='https://i.ibb.co/test/two.webp';
+const putGallery=(images,expected=[],session=admin)=>req(gal,'PUT',{images,expected},session);
+const publicGame=()=>req('/catalog/v2/matches/football/123/detail').then(r=>r.json()).then(d=>d.data);
+sql.prepare("UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id='game'").run(JSON.stringify({details:{image:['original.jpg']}}));
+assert.deepEqual((await publicGame()).image,['original.jpg']);
+assert.equal((await putGallery([image1],[],a)).status,401);
+assert.equal((await req(gal,'PUT',{images:[image1],expected:[]},admin,'https://other.example')).status,403);
+for(const invalid of ['https://ibb.co/abc','http://i.ibb.co/test/a.jpg','https://i.ibb.co.evil.example/a.jpg','https://i.ibb.co/test/a.jpg?evil=1','https://i.ibb.co/test/a.svg','https://i.ibb.co/test/a.jpg" onerror="alert(1)','https://i.ibb.co/../a.jpg','javascript:alert(1)'])assert.equal((await putGallery([invalid])).status,400);
+assert.equal((await putGallery([image1,image1])).status,400);
+assert.equal((await putGallery(Array.from({length:7},(_,i)=>'https://i.ibb.co/test/'+i+'.jpg'))).status,400);
+assert.equal((await putGallery([image1,image2])).status,200);
+assert.deepEqual((await publicGame()).media.image,[image1,image2]);
+assert.deepEqual((await req('/admin/catalog/game','GET',undefined,admin).then(r=>r.json())).images,[image1,image2]);
+assert.equal((await putGallery([image2,image1],[])).status,409);
+assert.equal((await putGallery([image2,image1],[image1,image2])).status,200);
+assert.deepEqual((await publicGame()).image,[image2,image1]);
+assert.equal((await putGallery([image1],[image2,image1])).status,200);
+assert.equal((await putGallery([],[image1])).status,200);
+assert.deepEqual((await publicGame()).image,['original.jpg']);
+assert.equal((await req('/admin/catalog/missing/images','PUT',{images:[image1],expected:[]},admin)).status,404);
 const cat='/admin/catalog/game';
 const patch=(field,value,session=admin)=>req(cat,'PATCH',{field,value},session);
 assert.equal((await patch('price_cents',1200,a)).status,401);

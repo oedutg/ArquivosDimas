@@ -42,6 +42,13 @@
 #cat-sources .cat-field-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
 #cat-sources .cat-pencil{flex:0 0 auto;display:grid;place-items:center;min-width:40px;min-height:40px;padding:8px}
 #cat-sources [hidden]{display:none!important}
+#cat-sources .cat-image-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:12px 0}
+#cat-sources .cat-image-row{display:grid;gap:8px;padding:10px;background:rgba(128,128,128,.08);border-radius:10px;min-width:0}
+#cat-sources .cat-image-row img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:7px;background:#111}
+#cat-sources .cat-image-actions{display:flex;flex-wrap:wrap;gap:5px}
+#cat-sources .cat-image-actions button{font-size:.76rem;min-height:36px}
+#cat-sources input[type=url]{display:block;width:100%;box-sizing:border-box;margin:12px 0;padding:12px;border:1px solid var(--cat-line);border-radius:9px;background:rgba(128,128,128,.1);color:inherit;font:inherit}
+#cat-sources .cat-image-preview{display:block;width:100%;max-width:340px;aspect-ratio:16/9;object-fit:contain;border-radius:8px;margin:10px 0;background:#111}
 #cat-sources .cat-note{font-size:.85rem;opacity:.75;line-height:1.4;margin:10px 0}
 #cat-create .cat-field{display:grid;gap:6px;margin:12px 0;font-size:.9rem}#cat-create .cat-field input{width:100%;min-width:0;box-sizing:border-box;background:rgba(128,128,128,.12);border:1px solid rgba(128,128,128,.3);border-radius:9px;color:inherit;font:inherit;padding:10px 12px;min-height:44px}#cat-create-actions,.cat-create-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.cat-create-results{display:grid;gap:10px;margin-top:12px}#cat-create[hidden]{display:none!important}
 </style>
@@ -899,7 +906,7 @@
     <script src="js/banner.js"></script>
     <script src="js/admin-banners.js"></script>
     <script src="js/admin-browse.js"></script>
-    <script src="js/admin-catalog.js?v=4"></script>
+    <script src="js/admin-catalog.js?v=5"></script>
     <script src="js/api_service.js"></script>
     <script src="js/managers.js"></script>
     <script src="https://accounts.google.com/gsi/client" async></script>

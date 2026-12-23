@@ -61,6 +61,7 @@ const AdminCatalog=(()=>{
    for(const [key,label,type] of [['home','Mandante'],['away','Visitante'],['home_goals','Gols do mandante','number'],['away_goals','Gols do visitante','number'],['competition','Campeonato'],['phase','Fase / rodada'],['date','Data','date']]){
     field(g,label,game[key],type,v=>save('',{field:key,value:type==='number'?(v===''?null:Number(v)):v}),true);
    }
+   galleryEditor(box,d.images||[],game.id);
    const pricing=group('Preço do jogo · Pix',box,'price','<strong>Preço do jogo · Pix</strong><span class="cat-group-value">'+esc(amount(meta.price_cents)||'Valor padrão')+'</span><span class="cat-expand" aria-hidden="true">⌄</span>');
    field(pricing,'Valor individual (R$)',decimal(meta.price_cents),'price',v=>save('',{field:'price_cents',value:price(v)}));
    note(pricing,'Vazio: usa o valor por usuário ou valor base do Mercado Pago. Uma fonte com preço próprio tem prioridade.');
@@ -73,6 +74,36 @@ const AdminCatalog=(()=>{
    const add=button('+ Adicionar fonte','btn-primary');add.style.margin='12px 0';add.onclick=()=>{if(editing){message('Salve ou cancele a edição atual.');return;}add.remove();form({},meta,true);};box.append(add);if(isDifferent)$('cat-back').scrollIntoView({block:'start'});
   }catch(e){message(e.message);}
  }
+
+
+ const directImg=v=>typeof v==='string'&&v.length<=1024&&/^https:\/\/i\.ibb\.co\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)$/i.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
+ function galleryEditor(box,images,id){
+  images=images.filter(directImg);
+  const c=group('Imagens da partida',box,'gallery','<strong>Imagens da partida</strong><span class="cat-group-value">'+images.length+' de 6</span><span class="cat-expand" aria-hidden="true">⌄</span>');
+  note(c,'Adicione links diretos do ImgBB (i.ibb.co). A primeira imagem é a capa.');
+  const feedback=document.createElement('p');feedback.className='cat-note';feedback.setAttribute('role','status');c.append(feedback);
+  const path='/'+encodeURIComponent(id)+'/images';
+  const saveImages=async order=>{if(editing){message('Salve ou cancele a edição atual.');return;}editing=c;c.querySelectorAll('button,input').forEach(x=>x.disabled=true);try{await api(path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({images:order,expected:images})});if(c.isConnected&&game?.id===id){await open(id);message('Imagens atualizadas.');}}catch(e){if(c.isConnected&&game?.id===id){await open(id);message(e.message);}}finally{if(editing===c)editing=null;}};
+  const list=document.createElement('div');list.className='cat-image-list';c.append(list);
+  images.forEach((url,index)=>{
+   const row=document.createElement('div');row.className='cat-image-row';const preview=document.createElement('img');preview.src=url;preview.alt=index===0?'Capa da partida':'Imagem '+(index+1);preview.loading='lazy';preview.referrerPolicy='no-referrer';row.append(preview);
+   const name=document.createElement('strong');name.textContent=index===0?'Capa principal':'Imagem '+(index+1);row.append(name);
+   const actions=document.createElement('div');actions.className='cat-image-actions';
+   const cover=button('Definir capa');cover.disabled=index===0;cover.onclick=()=>saveImages([url,...images.filter(x=>x!==url)]);
+   const up=button('↑');up.setAttribute('aria-label','Mover imagem para cima');up.disabled=index===0;up.onclick=()=>{const order=[...images];[order[index-1],order[index]]=[order[index],order[index-1]];saveImages(order);};
+   const down=button('↓');down.setAttribute('aria-label','Mover imagem para baixo');down.disabled=index===images.length-1;down.onclick=()=>{const order=[...images];[order[index+1],order[index]]=[order[index],order[index+1]];saveImages(order);};
+   const del=button('Remover');del.onclick=()=>{if(confirm('Remover esta imagem do carrossel?'))saveImages(images.filter(x=>x!==url));};
+   actions.append(cover,up,down,del);row.append(actions);list.append(row);
+  });
+  if(images.length>=6)return;
+  const input=document.createElement('input');input.type='url';input.placeholder='https://i.ibb.co/…/imagem.jpg';input.autocomplete='off';input.maxLength=1024;input.setAttribute('aria-label','URL direta da imagem ImgBB');c.append(input);
+  const preview=document.createElement('img');preview.className='cat-image-preview';preview.alt='Pré-visualização';preview.referrerPolicy='no-referrer';preview.hidden=true;c.append(preview);
+  const add=button('Adicionar imagem','btn-primary');add.disabled=true;c.append(add);
+  let timer,checked='';
+  const verify=()=>{clearTimeout(timer);checked='';add.disabled=true;preview.hidden=true;preview.onload=preview.onerror=null;preview.removeAttribute('src');const url=input.value.trim();feedback.textContent='';if(!url)return;if(!directImg(url)){feedback.textContent='Cole o link direto HTTPS de i.ibb.co, terminado em JPG, PNG, WebP, GIF ou AVIF.';return;}if(images.includes(url)){feedback.textContent='Esta imagem já está no carrossel.';return;}feedback.textContent='Verificando imagem…';timer=setTimeout(()=>{if(!c.isConnected||input.value.trim()!==url)return;preview.onload=()=>{if(input.value.trim()!==url)return;checked=url;preview.hidden=false;feedback.textContent='Imagem pronta para adicionar.';add.disabled=false;};preview.onerror=()=>{if(input.value.trim()!==url)return;feedback.textContent='Não foi possível carregar a imagem. Verifique o link direto.';};preview.src=url;},350);};
+  input.oninput=verify;add.onclick=()=>{if(checked&&checked===input.value.trim())saveImages([...images,checked]);};
+ }
+
  const specs=[['station','Emissora / fonte'],['origin','Origem'],['commentary','Narração'],['quality','Qualidade'],['audio','Áudio'],['duration','Duração'],['file_size','Tamanho (bytes)','number'],['bitrate','Bitrate'],['notes','Observações'],['storage','Armazenamento (privado)'],['private_url','Link de download (privado)'],['active','Disponível no acervo','checkbox']];
  const decimal=n=>Number.isSafeInteger(n)?(n/100).toFixed(2).replace('.',','):'';
  function price(v){v=String(v).trim();if(!v)return null;if(!/^\d{1,7}([,.]\d{1,2})?$/.test(v))throw Error('Use um valor como 10,50.');const n=Math.round(Number(v.replace(',','.'))*100);if(n<1||n>100000000)throw Error('Informe um preço positivo até R$ 1.000.000,00.');return n;}

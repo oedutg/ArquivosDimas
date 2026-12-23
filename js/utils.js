@@ -558,7 +558,7 @@ const Elements = {
         let images = match.image || match.media?.image;
 
         if (dir) {
-            const prefix = img => img.startsWith(dir) ? CONFIG.IMAGE_CONTENT_URL + img : CONFIG.IMAGE_CONTENT_URL + dir + img;
+            const prefix = img => /^https:\/\/i\.ibb\.co\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)$/i.test(img) ? img : img.startsWith(dir) ? CONFIG.IMAGE_CONTENT_URL + img : CONFIG.IMAGE_CONTENT_URL + dir + img;
 
             if (typeof images === "string") {
                 images = prefix(images);
