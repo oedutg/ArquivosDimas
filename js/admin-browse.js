@@ -13,7 +13,8 @@ const AdminBrowse = (() => {
         commentary: { title: 'Narradores', host: 'br-commentary', placeholder: 'Buscar narrador…', image: n => `people_icon/${slug(n, '_')}.png` },
     };
     const api = path => `${CONFIG.HOME_BROWSE_API_BASE}/admin${path}`;
-    const itemPath = (kind,id) => '/'+(kind==='competition'?'competition/':'')+id;
+    const itemPath = (kind, id) => '/' + (kind === 'competition' ? 'competition/' : '') + id;
+    const altPath = (kind, id) => kind === 'competition' ? '/' + id : null;
     const $ = id => document.getElementById(id);
     let items = [], loaded = false;
 
@@ -43,6 +44,7 @@ const AdminBrowse = (() => {
                     <div class="br-thumb"><img src="${esc(it.image)}" alt="" onerror="this.style.visibility='hidden'"></div>
                     <div class="br-fields stack">
                         <div class="br-name item-name">${esc(it.name)}</div>
+                        <input class="field field--on-surface" data-f="name" value="${esc(it.name)}" placeholder="Nome do campeonato" maxlength="80" aria-label="Nome" ${kind === 'competition' ? '' : 'hidden'}>
                         <input class="field field--on-surface" data-f="label" value="${esc(it.label)}" placeholder="Texto exibido (padrão: ${esc(it.name)})" maxlength="60" aria-label="Texto exibido">
                         <input class="field field--on-surface" data-f="image" value="${esc(it.image)}" placeholder="Caminho da imagem" maxlength="200" aria-label="Caminho da imagem">
                     </div>
@@ -55,9 +57,26 @@ const AdminBrowse = (() => {
         }
     }
 
+    async function writeItem(kind, id, method, body) {
+        const paths = [itemPath(kind, id)];
+        const alt = altPath(kind, id);
+        if (alt) paths.push(alt);
+        let last;
+        for (const path of paths) {
+            const res = await admFetch(api(path), body ? json(method, body) : { method });
+            if (res.ok || res.status !== 404) return res;
+            last = res;
+        }
+        return last;
+    }
+
     async function add(kind, name, extra = {}) {
         const cfg = KINDS[kind];
-        const res = await admFetch(api(''), json('POST', { kind, name, label: extra.label || '', image: extra.image || cfg.image(name) }));
+        const payload = { kind, name, label: extra.label || '', image: extra.image || cfg.image(name) };
+        let res = await admFetch(api(''), json('POST', payload));
+        if (!res.ok && kind === 'competition' && res.status === 404) {
+            res = await admFetch(api('/competition'), json('POST', payload));
+        }
         const d = await res.json().catch(() => ({}));
         if (!res.ok) return notify(d.error || `Erro ao adicionar (HTTP ${res.status})`, res.status === 409 ? 'warning' : 'error');
         load(true);
@@ -78,7 +97,7 @@ const AdminBrowse = (() => {
         if (btn.dataset.act === 'up') return move(kind, id, -1);
         if (btn.dataset.act === 'down') return move(kind, id, 1);
         if (btn.dataset.act === 'remove') {
-            const res = await admFetch(api(itemPath(kind,id)), { method: 'DELETE' });
+            const res = await writeItem(kind, id, 'DELETE');
             if (!res.ok) return notify('Erro ao remover.');
             load(true);
         }
@@ -88,12 +107,18 @@ const AdminBrowse = (() => {
     async function onChange(e) {
         const input = e.target.closest('[data-f]'); if (!input) return;
         const row = input.closest('.br-row'), it = items.find(i => i.kind === row.dataset.kind && i.id === +row.dataset.id);
+        const nameInput = row.querySelector('[data-f=name]');
+        const name = nameInput && !nameInput.hidden ? nameInput.value.trim() : it.name;
         const label = row.querySelector('[data-f=label]').value.trim(), image = row.querySelector('[data-f=image]').value.trim();
-        if (!it || (label === it.label && image === it.image)) return;
-        const res = await admFetch(api(itemPath(it.kind,it.id)), json('PUT', { label, image }));
+        if (!it || (name === it.name && label === it.label && image === it.image)) return;
+        if (it.kind === 'competition' && !name) return notify('Informe o nome do campeonato.');
+        const body = { label, image };
+        if (it.kind === 'competition') body.name = name;
+        const res = await writeItem(it.kind, it.id, 'PUT', body);
         const d = await res.json().catch(() => ({}));
         if (!res.ok) { notify(d.error || 'Erro ao salvar.'); return load(true); }
-        it.label = label; it.image = image;
+        it.name = name; it.label = label; it.image = image;
+        row.querySelector('.item-name').textContent = label || name;
         row.querySelector('.br-thumb img').src = image; row.querySelector('.br-thumb img').style.visibility = '';
         notify('Salvo.', 'success');
     }

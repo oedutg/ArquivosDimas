@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════
-   HomeBrowse — times e narradores dos carrosséis da página inicial.
-   Busca {HOME_BROWSE_API_BASE} (curadoria feita no admin, sem data).
-   Se a API falhar ou a lista vier vazia, mantém o HTML estático da página.
+   HomeBrowse — carrosséis da página inicial (times, campeonatos, narradores).
+   Busca {HOME_BROWSE_API_BASE}. Campeonatos só mostram a lista salva no admin:
+   a seção fica oculta até a resposta, para não reaparecer o HTML antigo.
 ═══════════════════════════════════════════════════════════════ */
 const HomeBrowse = (() => {
     const esc = v => Utils.escapeHtml(v);

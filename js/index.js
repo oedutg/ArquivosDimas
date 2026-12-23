@@ -278,37 +278,6 @@ const CompetitionsBrowser = {
     },
 };
 
-/* ── World Cuo Browser ── */
-const WorldCuoBrowser = {
-    render() {
-        const grid = document.getElementById('cupList');
-        if (!grid) return;
-        this._updateNav();
-        grid.addEventListener('scroll', () => this._updateNav(), { passive: true });
-    },
-
-    prev() {
-        const grid = document.getElementById('cupList');
-        if (!grid) return;
-        grid.scrollBy({ left: -grid.clientWidth, behavior: 'smooth' });
-    },
-
-    next() {
-        const grid = document.getElementById('cupList');
-        if (!grid) return;
-        grid.scrollBy({ left: grid.clientWidth, behavior: 'smooth' });
-    },
-
-    _updateNav() {
-        const grid = document.getElementById('cupList');
-        if (!grid) return;
-        const atStart = grid.scrollLeft <= 4;
-        const atEnd   = grid.scrollLeft + grid.clientWidth >= grid.scrollWidth - 4;
-        document.getElementById('cupPrev').disabled = atStart;
-        document.getElementById('cupNext').disabled = atEnd;
-    },
-};
-
 /* ── Commentors Browser ── */
 const CommentorBrowser = {
     render() {
@@ -387,9 +356,6 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('compPrev').addEventListener('click', () => CompetitionsBrowser.prev());
     document.getElementById('compNext').addEventListener('click', () => CompetitionsBrowser.next());
 
-    document.getElementById('cupPrev').addEventListener('click', () => WorldCuoBrowser.prev());
-    document.getElementById('cupNext').addEventListener('click', () => WorldCuoBrowser.next());
-
     document.getElementById('commentPrev').addEventListener('click', () => CommentorBrowser.prev());
     document.getElementById('commentNext').addEventListener('click', () => CommentorBrowser.next());
 
@@ -398,10 +364,9 @@ window.addEventListener('DOMContentLoaded', async () => {
     TodayInHistory.load();
     ClubsBrowser.render();
     CompetitionsBrowser.render();
-    WorldCuoBrowser.render();
     CommentorBrowser.render();
-    // Curadoria feita no admin; substitui as listas estáticas se houver itens cadastrados
-    HomeBrowse.load().then(() => { ClubsBrowser._updateNav(); CommentorBrowser._updateNav(); watchScrollEdges(); });
+    // Curadoria feita no admin. A lista de campeonatos só aparece com o que estiver salvo — sem hubs antigos.
+    HomeBrowse.load().then(() => { ClubsBrowser._updateNav(); CompetitionsBrowser._updateNav(); CommentorBrowser._updateNav(); watchScrollEdges(); });
     watchScrollEdges();
 });
 async function loadOwnRecent(){const el=document.getElementById('ownRecent');if(!el)return;try{const u=new URL(CONFIG.API_URLS.football);u.searchParams.set('max_items','6');const d=await APIService._fetchJson(u);el.replaceChildren(...d.data.map(g=>CardManager.create(g)));if(!d.data.length)el.textContent='Nenhum jogo disponível.';}catch{el.textContent='Não foi possível carregar os jogos.';}}
