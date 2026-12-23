@@ -9,6 +9,8 @@ sql.exec(readFileSync(new URL('./migrations/0004_admin_settings.sql',import.meta
 sql.exec(readFileSync(new URL('./migrations/0005_download_log.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('./migrations/0006_payment_indexes.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('./migrations/0007_catalog.sql',import.meta.url),'utf8'));
+sql.exec(readFileSync(new URL('./migrations/0009_catalog_public_ids.sql',import.meta.url),'utf8'));
+sql.exec(readFileSync(new URL('./migrations/0011_catalog_sports.sql',import.meta.url),'utf8'));
 sql.exec("INSERT INTO owner_catalog_games(id,date,home,away) VALUES('game','2026-01-01','Home','Away'); INSERT INTO owner_catalog_sources(id,game_id,station,active) VALUES('123','game','TV',1);");
 const DB={prepare(q){let args=[];return {bind(...v){args=v;return this},async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}},async run(){return {meta:{changes:Number(sql.prepare(q).run(...args).changes)}}}}},async batch(stmts){sql.exec('BEGIN');try{const results=[];for(const s of stmts)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
 const origin='https://test.workers.dev',env={DB,GOOGLE_CLIENT_ID:'test-client',ADMIN_EMAILS:'admin@example.com',PAYMENT_CREDENTIALS_KEY:'1'.repeat(64)};
@@ -62,6 +64,13 @@ assert.equal((await req('/admin/catalog','POST',{external_id:'external-123'},adm
 assert.equal(sql.prepare('SELECT count(*) as n FROM owner_catalog_sources WHERE game_id=?').get(iid).n,0);
 sql.prepare('DELETE FROM owner_catalog_sources WHERE game_id=?').run(mid);
 sql.prepare('DELETE FROM owner_catalog_games WHERE id IN (?,?)').run(mid,iid);
+const gp=await req('/admin/catalog','POST',{sport:'motor',competition:'Fórmula 1',phase:'GP do Brasil',date:'2026-11-08',end_date:'2026-11-09',events:[{name:'Classificatória',date:'2026-11-08',station:'Band',quality:'1080p'},{name:'Corrida',date:'2026-11-09',station:'Band',commentary:'Ao vivo'}]},admin);
+assert.equal(gp.status,201,await gp.clone().text());const gid=(await gp.json()).id;
+assert.equal((await req('/admin/catalog/'+gid+'/sources','POST',{station:'Band',active:true},admin)).status,200);
+const shown=await req('/catalog/v2/motorsport/'+gid);assert.equal(shown.status,200);const body=await shown.json();
+assert.equal(body.data.archive_event,undefined);assert.equal(body.data.competition.phase,'GP do Brasil');assert.equal(body.data.events.length,2);assert.equal(body.data.events[0].event_type,'Classificatória');assert.equal(body.data.events[0].station.name,'Band');assert.equal(body.data.events[0].technical_details.video_quality,'1080p');assert.equal(body.data.events[1].station.commentary,'Ao vivo');
+assert.equal((await req('/admin/catalog/'+gid,'DELETE',undefined,admin)).status,200);
+sql.prepare('DELETE FROM owner_catalog_games WHERE id=?').run(gid);
 
 assert.equal((await req('/admin/payment-settings','GET',undefined,a)).status,401);
 assert.equal((await req('/admin/payment-settings','PUT',{base_amount:10,fee_percent:5},admin)).status,200);

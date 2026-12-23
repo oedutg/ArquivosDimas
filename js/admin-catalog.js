@@ -22,6 +22,7 @@ const AdminCatalog=(()=>{
  const sourceLabel=ss=>{const n=ss.length,a=available(ss);return '<span class="cat-status '+(a?'cat-positive':'cat-muted')+'"><i></i>'+a+' de '+n+' '+(n===1?'fonte disponível':'fontes disponíveis')+'</span>';};
  function matchMarkup(g,ss,hero=false){
   const m=metaOf(g),team=(name,goals,logo,win)=>'<span class="cat-team '+(win?'cat-winner':'')+'">'+crest(name,logo||localTeams[norm(name)])+'<span class="cat-team-name">'+esc(name)+'</span><span class="cat-score">'+esc(goals??'–')+'</span></span>';
+  if(g.sport==='motor'){const n=eventsOf(g,m).length;return '<span class="cat-match-head">'+crest(g.competition,m.custom_logos?.competition||m.competition_logo,'competition')+'<span class="cat-competition"><strong>'+esc(g.competition)+'</strong><span>'+esc(Utils.formatMatchDate(kickoff(g)))+'</span></span></span><span class="cat-teams"><strong>'+esc(g.phase||g.home)+'</strong><span>'+n+' '+(n===1?'evento':'eventos')+'</span></span><span class="cat-match-foot">'+sourceLabel(ss)+'<span class="cat-match-price">'+esc(amount(m.price_cents)||'Valor padrão')+'</span></span>';}
   if(g.sport&&g.sport!=='football')return '<span class="cat-match-head">'+crest(g.competition,m.custom_logos?.competition||m.competition_logo,'competition')+'<span class="cat-competition"><strong>'+esc(g.competition)+'</strong><span>'+esc(sportLabels[g.sport]+' · '+Utils.formatMatchDate(kickoff(g)))+'</span></span></span><span class="cat-teams"><strong>'+esc(g.home)+'</strong>'+ (g.phase?'<span>'+esc(g.phase)+'</span>':'')+'</span><span class="cat-match-foot">'+sourceLabel(ss)+'<span class="cat-match-price">'+esc(amount(m.price_cents)||'Valor padrão')+'</span></span>';
   const scored=g.home_goals!=null&&g.away_goals!=null,homeWin=scored&&Number(g.home_goals)>Number(g.away_goals),awayWin=scored&&Number(g.away_goals)>Number(g.home_goals);
   const names=[...new Set(ss.map(s=>s.station).filter(Boolean))],p=amount(m.price_cents),custom=ss.some(s=>amount(m.source_prices?.[s.id]));
@@ -68,15 +69,16 @@ const AdminCatalog=(()=>{
   }
   logos(root);
  }
- const eventsOf=(g,meta)=>{const raw=Array.isArray(g.events)?g.events:(Array.isArray(meta.events)?meta.events:[]);return raw.map(e=>({name:e.name||e.event_type||e.title||'',date:String(e.date||e.utcDate||'').slice(0,10)}));};
+ const eventsOf=(g,meta)=>{const raw=Array.isArray(g.events)?g.events:(Array.isArray(meta.events)?meta.events:[]);return raw.map(e=>({name:e.name||e.event_type||e.title||'',date:String(e.date||e.utcDate||'').slice(0,10),station:typeof e.station==='string'?e.station:(e.station?.name||''),commentary:e.commentary||e.station?.commentary||'',origin:e.origin||e.station?.source_type||'',type:e.type||'',quality:e.quality||e.technical_details?.video_quality||'',audio:e.audio||e.technical_details?.audio_format||'',duration:e.duration||e.technical_details?.duration||'',notes:e.notes||e.additional_info||''}));};
+ const eventInfoFields=[['name','Nome do evento'],['date','Data','date'],['station','Emissora'],['commentary','Narração'],['origin','Origem'],['type','Tipo'],['quality','Qualidade'],['audio','Áudio'],['duration','Duração'],['notes','Observações']];
  function renderMotorEvents(box,events){
   const c=group('Eventos do grupo',box,'motor-events','<strong>Eventos do grupo</strong><span class="cat-group-value">'+events.length+'</span><span class="cat-expand" aria-hidden="true">⌄</span>',true);
-  note(c,'Cada linha é um evento desta etapa. Salvar um campo grava o grupo inteiro.');
+  note(c,'O grupo é a etapa, como o GP do Brasil. Cada evento de dentro, como Classificatória ou Corrida, tem a própria informação.');
   events.forEach((ev,i)=>{
-   field(c,'Evento '+(i+1),ev.name,'text',async v=>{const next=events.map((e,j)=>j===i?{...e,name:v}:e);await save('',{field:'events',value:next});});
-   field(c,'Data do evento '+(i+1),ev.date,'date',async v=>{const next=events.map((e,j)=>j===i?{...e,date:v}:e);await save('',{field:'events',value:next});});
+   const body=group(ev.name||('Evento '+(i+1)),c,'motor-event:'+i,'<strong>'+esc(ev.name||('Evento '+(i+1)))+'</strong><span class="cat-group-value">'+esc(ev.date||'')+'</span><span class="cat-expand" aria-hidden="true">⌄</span>',false);
+   for(const [key,label,type] of eventInfoFields)field(body,label,ev[key]||'',type||'text',async v=>{const next=events.map((e,j)=>j===i?{...e,[key]:v}:e);await save('',{field:'events',value:next});});
    const rm=button('Remover evento');rm.onclick=async()=>{if(editing){message('Salve ou cancele a edição atual.');return;}if(!confirm('Remover este evento do grupo?'))return;await save('',{field:'events',value:events.filter((_,j)=>j!==i)});await open(game.id);message('Evento removido.');};
-   c.append(rm);
+   body.append(rm);
   });
   const add=button('+ Adicionar evento','btn-primary');add.onclick=async()=>{if(editing){message('Salve ou cancele a edição atual.');return;}await save('',{field:'events',value:[...events,{name:'Novo evento',date:String(game.date||'').slice(0,10)}]});await open(game.id);message('Evento adicionado.');};
   c.append(add);
@@ -98,7 +100,7 @@ const AdminCatalog=(()=>{
    const metaDate=v=>String(v||'').slice(0,10);
    const g=group(football?'Informações do jogo':motor?'Grupo · '+sportLabels.motor:'Informações do evento · '+sportLabels[game.sport],box,'match');
    const rows=football?[['home','Mandante'],['away','Visitante'],['home_goals','Gols do mandante','number'],['away_goals','Gols do visitante','number'],['competition','Campeonato'],['phase','Fase / rodada'],['date','Data','date']]
-     :motor?[['competition','Série / campeonato'],['home','Nome do grupo'],['phase','Etapa'],['date','Início','date'],['end_date','Fim','date']]
+     :motor?[['competition','Série / campeonato'],['phase','Nome do grupo'],['date','Início','date'],['end_date','Fim','date']]
      :[['home','Nome do evento'],['competition','Campeonato / modalidade'],['phase','Etapa / fase'],['date','Data','date']];
    for(const [key,label,type] of rows){
     const value=key==='end_date'?metaDate(game.end_date||meta.end_date):type==='date'?metaDate(game[key]):game[key];
@@ -238,7 +240,7 @@ const AdminCatalog=(()=>{
   const c=card(selected?'Confirmar partida da API':sport==='motor'?'Dados do grupo':sport==='football'?'Dados da partida':'Dados do evento',root),f=document.createElement('form');c.append(f);
   if(selected)note(c,'Confira as informações. Os dados esportivos serão consultados novamente ao salvar.');
   const fields=sport==='football'?[['home','Mandante','text',true],['away','Visitante','text',true],['competition','Campeonato','text',true],['phase','Fase / rodada','text',false],['date','Data','date',true],['time','Horário (Brasília)','time',false],['home_goals','Gols do mandante','number',false],['away_goals','Gols do visitante','number',false]]
-    :sport==='motor'?[['competition','Série / campeonato','text',true],['home','Nome do grupo','text',true],['phase','Etapa','text',false],['date','Início','date',true],['end_date','Fim','date',false],['time','Horário (Brasília)','time',false]]
+    :sport==='motor'?[['competition','Série / campeonato','text',true],['phase','Nome do grupo','text',true],['date','Início','date',true],['end_date','Fim','date',false]]
     :[['home','Nome do evento','text',true],['competition','Campeonato / modalidade','text',true],['phase','Etapa / fase','text',false],['date','Data','date',true],['time','Horário (Brasília)','time',false]];
   for(const [k,l,t,req] of fields)addField(f,k,l,t,selected?.[k]??'',req,!!selected);
   addField(f,'city','Cidade','text',selected?.city||'');addField(f,'region','Estado / região','text',selected?.region||'');
@@ -247,16 +249,17 @@ const AdminCatalog=(()=>{
   let eventRows=null;
   if(sport==='motor'){
    const evCard=card('Eventos do grupo',root),rows=document.createElement('div');evCard.append(rows);eventRows=rows;
-   note(evCard,'Um grupo reúne os eventos da etapa. Dá para incluir, editar e remover depois de salvar.');
-   const addEv=()=>{const row=document.createElement('div');row.className='cat-create-actions';const n=inputFor('text','');n.placeholder='Nome do evento';n.setAttribute('aria-label','Nome do evento');n.dataset.ev='name';const d=inputFor('date','');d.setAttribute('aria-label','Data do evento');d.dataset.ev='date';const rm=button('Remover');rm.onclick=()=>row.remove();row.append(n,d,rm);rows.append(row);};
-   addEv();const more=button('+ Adicionar evento','btn-ghost');more.type='button';more.onclick=addEv;evCard.append(more);
+   note(evCard,'O grupo é a etapa. Exemplo: GP do Brasil, com Classificatória e Corrida dentro. Cada um leva a própria informação.');
+   const addEv=()=>{const n=rows.querySelectorAll('[data-ev-block]').length+1;const body=group('Evento '+n,rows,'create-event:'+Date.now()+n,'<strong>Evento '+n+'</strong><span class="cat-expand" aria-hidden="true">⌄</span>',true);body.dataset.evBlock='1';for(const [k,l,t] of eventInfoFields){const lab=document.createElement('label');lab.className='cat-field';lab.textContent=l;const i=inputFor(t||'text','');i.dataset.ev=k;if(k==='name')i.placeholder='Classificatória, Corrida…';lab.append(i);body.append(lab);}const rm=button('Remover evento');rm.type='button';rm.onclick=()=>body.parentElement.remove();body.append(rm);};
+   addEv();addEv();const more=button('+ Adicionar evento','btn-ghost');more.type='button';more.onclick=addEv;evCard.append(more);
   }
   note(f,sport==='motor'?'O grupo aparece no acervo de automobilismo. As fontes de vídeo são cadastradas depois.':'O jogo ficará no painel e aparecerá no catálogo público depois que você cadastrar uma fonte própria.');
   const b=button(sport==='motor'?'Salvar grupo':sport==='football'?'Salvar partida':'Salvar evento','btn-primary');b.type='submit';f.append(b);
   const feedback=document.createElement('div');feedback.setAttribute('role','status');f.append(feedback);
   f.onsubmit=async e=>{e.preventDefault();b.disabled=true;feedback.replaceChildren();try{
     const x=Object.fromEntries(new FormData(f));x.sport=sport;x.price_cents=price(x.price_cents);if(sport==='football')for(const k of ['home_goals','away_goals'])x[k]=x[k]===''?null:Number(x[k]);if(selected)x.external_id=selected.external_id;
-    if(eventRows)x.events=[...eventRows.querySelectorAll(':scope > div')].map(row=>({name:row.querySelector('[data-ev=name]').value.trim(),date:row.querySelector('[data-ev=date]').value})).filter(e=>e.name||e.date);
+    if(sport==='motor'){x.home=x.phase;}
+    if(eventRows)x.events=[...eventRows.querySelectorAll('[data-ev-block]')].map(row=>{const o={};row.querySelectorAll('[data-ev]').forEach(i=>{o[i.dataset.ev]=i.value.trim();});return o;}).filter(e=>e.name||e.date||e.station||e.notes);
     const d=await api('',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(x)});await open(d.id);message(sport==='motor'?'Grupo cadastrado.':'Evento cadastrado. Adicione sua fonte de vídeo.');
    }catch(e){note(feedback,e.message);if(e.existing_id){const existing=button('Abrir partida existente','btn-primary');existing.onclick=()=>open(e.existing_id);feedback.append(existing);}}finally{b.disabled=false;}
   };
