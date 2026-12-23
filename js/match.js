@@ -38,13 +38,15 @@ const EVENT_SPORTS = ['carnaval', 'motor'];
 
 function drawPage() {
     const { data, id, sport } = pageState;
-    const isEvent = EVENT_SPORTS.includes(sport);
+    const ownEvent=!!data.archive_event;
+    const isEvent = !ownEvent&&EVENT_SPORTS.includes(sport);
 
     // Cada categoria tem o seu corpo: partida (colunas + estatísticas) ou evento (carnaval/motorsport)
     document.getElementById('meBody').hidden = isEvent;
     document.getElementById('meEventBody').hidden = !isEvent;
 
-    if (isEvent) {
+    if(ownEvent){renderOwnEvent(data);attachEditButton(id,sport);}
+    else if (isEvent) {
         renderEventPage(data, sport);
     } else {
         renderMatch(data, sport);
@@ -58,7 +60,14 @@ function drawPage() {
     updateDocumentTitle(data, sport);
 }
 
+function renderOwnEvent(item){
+    const esc=Utils.escapeHtml,images=item.media?.image||item.image,hasImages=Array.isArray(images)?images.length>0:!!images;
+    document.getElementById('meHero').innerHTML=`<div id="matchStage" class="match-stage${hasImages?'':' match-stage--no-image'}"><div id="image-carousel"></div><div class="score-overlay"><div class="logo-title-header">${item.competition?.logo?`<img class="comp-logo" src="${esc(item.competition.logo)}" alt="">`:''}<h2 id="modalTitle"><div class="section-title modal-title-competition">${esc(item.competition?.name)}</div><div class="modal-title-phase">${esc(item.competition?.phase)}</div></h2></div><div class="event-headline"><div class="event-headline-name">${esc(item.event_name)}</div></div><div class="score-date-row"><span>${esc(Utils.formatMatchDate(item.utcDate))}</span><span>${esc(Utils.matchLocation(item)||LanguageManager.t('cityUnknown'))}</span></div><div class="match-actions"><div class="score-header-buttons match-buttons"></div></div></div></div>`;
+    if(hasImages)Elements.renderImages(item,'matches_image/');renderAside(item);Elements.renderObsAndTags(item);Elements.renderArchiveStatus(item);
+}
+
 function updateDocumentTitle(match, sport) {
+    if(match.archive_event){document.title=`${match.event_name} — Arquivos Dimas`;return;}
     if (EVENT_SPORTS.includes(sport)) { document.title = `${eventTitle(match, sport)} — Arquivos Dimas`; return; }
     const t = key => LanguageManager.t(key);
     const home = t(match.home_team?.name) || '', away = t(match.away_team?.name) || '';

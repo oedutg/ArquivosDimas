@@ -68,6 +68,10 @@ const CardAdapters = {
         };
     },
 
+    archiveEvent(item,sport) {
+        const sources=Array.isArray(item.sources)?item.sources:[], station=item.station||{}, tech=item.technical_details||{}, esc=Utils.escapeHtml;
+        return {id:item.id,sport,status:'',hasVideo:false,header:{logo:item.competition?.logo||Utils.competitionLogoUrl(item.competition?.name,item.utcDate),logoAlt:item.competition?.name,title:esc(item.competition?.name||''),subtitle:esc(item.competition?.phase||'')},dateText:Utils.formatMatchDate(item.utcDate),body:{type:'event',title:esc(item.event_name)},footer:{cls:'match-footer',count:sources.length>1?{value:sources.length,label:LanguageManager.t('sourcesCount')}:null,stationLogo:sources.length>1?'':station.logo,stationName:station.name,badges:[tech.video_quality,LanguageManager.translateText(tech.audio_format),item.available===false?'Indisponível':''].filter(Boolean)},sourcesList:sources,onClick:this._defaultClick(item,sport,sources)};
+    },
     // Football e Multisport compartilham o mesmo formato (times, placar, fontes).
     match(item, sport) {
         const sources = Array.isArray(item.sources) ? item.sources : null;
@@ -257,7 +261,7 @@ const CardManager = {
     create(item, opts = {}) {
         const o = { ...this.options, ...opts };
         const sport = Utils.getItemSport(item);
-        const vm = this._adapterFor(sport).call(CardAdapters, item, sport);
+        const vm = (item.archive_event?CardAdapters.archiveEvent:this._adapterFor(sport)).call(CardAdapters, item, sport);
         const detail = o.layout === 'detail' && vm.body.type === 'teams';
 
         const card = document.createElement('div');
@@ -355,7 +359,7 @@ const SourcePicker = {
 
         // Título + a partida a que as fontes se referem
         const esc = v => Utils.escapeHtml(String(v ?? ''));
-        const matchup = (match.home_team && match.away_team)
+        const matchup = match.archive_event ? match.event_name : (match.home_team && match.away_team)
             ? `${LanguageManager.t(match.home_team.name)} x ${LanguageManager.t(match.away_team.name)}`
             : LanguageManager.translateText(match.competition?.name || '');
         title.innerHTML = `
@@ -418,6 +422,11 @@ const SourcePicker = {
 //  index/collection (modal) e match.html (página).
 // ══════════════════════════════════════════════════════════════════
 const ModalAdapters = {
+    archiveEvent(item,sport){
+        const esc=Utils.escapeHtml,t=k=>LanguageManager.t(k);
+        const rows=[{label:'date',value:esc(Utils.formatMatchDate(item.utcDate))},{label:'city',value:esc(Utils.matchLocation(item)||t('cityUnknown'))}];
+        return {sport,title:{competition:esc(item.competition?.name||''),phase:esc(item.competition?.phase||'')},header:{type:'period',text:esc(item.event_name),detailHref:'match.html?id='+encodeURIComponent(item.id)+'&sport='+encodeURIComponent(sport)},body:{type:'sections',imageItem:item,sections:[{title:t('matchInfo'),html:Elements.setDetailList(rows)},{title:t('tvInfo'),html:Elements.renderTvInfo(item,false,false)},{title:t('technicalInfo'),html:Elements.renderTechInfo(item),after:Elements.storageMethod(item.technical_details)}],notes:esc(item.additional_info||'')}};
+    },
     // Football e Multisport
     match(item, sport) {
         const status = Utils.getMatchStatus(item);
@@ -642,7 +651,7 @@ const ModalHeaders = {
 
     period(vm) {
         const text = vm.header.text;
-        return `${text ? `<div style="text-align: center; font-weight: 600;">${text}</div>` : ''}<div class="score-header-buttons"></div>`;
+        return `${text ? `<div style="text-align: center; font-weight: 600;">${text}</div>` : ''}<div class="score-header-buttons">${vm.header.detailHref?`<a class="score-button" href="${Utils.escapeHtml(vm.header.detailHref)}">${LanguageManager.t('matchInfo')}</a>`:''}</div>`;
     }
 };
 
@@ -742,7 +751,7 @@ const MatchModal = {
         if (!title || !score || !body) return;
 
         const sport = sportOverride || Utils.getItemSport(item);
-        const adapter = (sport === 'motor' || sport === 'carnaval') ? ModalAdapters[sport] : ModalAdapters.match;
+        const adapter = item.archive_event?ModalAdapters.archiveEvent:(sport === 'motor' || sport === 'carnaval') ? ModalAdapters[sport] : ModalAdapters.match;
         const vm = adapter.call(ModalAdapters, item, sport);
 
         if (vm.variant) body.classList.add(vm.variant);

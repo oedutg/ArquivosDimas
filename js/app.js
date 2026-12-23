@@ -45,7 +45,7 @@ const App = {
             return true;
         }
 
-        const rawSport = params.get('sport');
+        const rawSport = params.get('sport')==='carnaval'?'football':params.get('sport');
         if (rawSport && Utils.VALID_SPORTS.includes(rawSport)) {
             CONFIG.currentSport = rawSport;
             Utils.applySportTheme(rawSport);
@@ -70,7 +70,6 @@ const App = {
         document.getElementById('footballBtn').addEventListener('click', () => this.switchSport('football'));
         document.getElementById('multisportBtn').addEventListener('click', () => this.switchSport('multisport'));
         document.getElementById('motorBtn').addEventListener('click', () => this.switchSport('motor'));
-        document.getElementById('carnavalBtn').addEventListener('click', () => this.switchSport('carnaval'));
         document.getElementById('searchInput').addEventListener('input', () => FilterManager.apply());
         document.addEventListener('languagechange', () => {
             if (document.getElementById('searchInput')?.value) FilterManager.apply();

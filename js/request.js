@@ -131,6 +131,7 @@ const RequestModule = (() => {
 
     function _buildItem(match, sport) {
         const itemId = _requestId(match);
+        if(match.archive_event)return {id:itemId,sport,label:match.event_name,date:Utils.formatMatchDate(match.utcDate),meta:[match.competition?.name,match.competition?.phase].filter(Boolean).join(' · '),station:match.station?.name||''};
         if (sport === 'motor') {
             return {
                 id:    itemId,

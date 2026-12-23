@@ -18,9 +18,10 @@ const HomeBrowse = (() => {
         </a>`;
     }
 
-    function fill(listId, kind, items) {
+    function fill(listId, kind, items, allowEmpty=false) {
         const list = document.getElementById(listId);
-        if (!list || !Array.isArray(items) || !items.length) return false;
+        if (!list || !Array.isArray(items) || (!items.length&&!allowEmpty)) return false;
+        if(allowEmpty){const section=list.closest('.browse-sub-section');if(section)section.hidden=!items.length;}
         list.innerHTML = items.map(i => card(kind, i)).join('');
         list.scrollLeft = 0;
         return true;
@@ -33,6 +34,7 @@ const HomeBrowse = (() => {
             if (!res.ok) return;
             const data = await res.json();
             fill('clubsList', 'team', data.teams);
+            fill('compList', 'competition', data.competitions, true);
             fill('commentList', 'commentary', data.commentary);
         } catch { /* mantém o conteúdo estático */ }
     }

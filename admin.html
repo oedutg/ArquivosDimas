@@ -186,7 +186,7 @@
                     <button type="button" class="adm-nav-item" data-panel="browse" onclick="switchPanel('browse')">
                         <span class="adm-nav-icon">
                             <svg viewBox="0 0 12 12"><circle cx="3" cy="6" r="2"/><circle cx="9" cy="6" r="2"/></svg>
-                        </span> Times e narradores
+                        </span> Carrosséis
                     </button>
                     <button type="button" class="adm-nav-item" data-panel="banners" onclick="switchPanel('banners')">
                         <span class="adm-nav-icon">
@@ -209,9 +209,10 @@
                 <div class="adm-panel" id="panel-catalog">
                     <h2>Acervo próprio</h2>
                     <p id="cat-message" role="status"></p>
-                    <div id="cat-list"><button type="button" id="cat-add-game" class="action-btn btn-primary">+ Adicionar partida</button>
+                    <div id="cat-list"><button type="button" id="cat-add-game" class="action-btn btn-primary">+ Adicionar evento</button>
+                        <label for="cat-sport-filter" style="display:block;margin-top:12px">Categoria</label><select id="cat-sport-filter" class="field field--on-surface" style="width:100%;margin-top:6px"><option value="all">Todas</option><option value="football">Futebol</option><option value="multisport">Outros esportes</option><option value="motor">Automobilismo</option></select>
                         <form id="cat-filter" style="display:flex;gap:8px;margin:12px 0">
-                            <input id="cat-search" class="action-btn btn-ghost" style="flex:1;min-width:0;text-align:left" placeholder="Buscar jogo, data ou fonte">
+                            <input id="cat-search" class="action-btn btn-ghost" style="flex:1;min-width:0;text-align:left" placeholder="Buscar evento, data, ID ou fonte">
                             <button class="action-btn btn-primary">Buscar</button>
                         </form>
                         <div id="cat-results"></div>
@@ -235,6 +236,15 @@
                             </div>
                             <div class="br-list" id="br-team-list"></div>
                             <div class="status-message is-hidden" id="br-team-empty">Nenhum item. A home mostra a lista padrão da página.</div>
+                        </section>
+                        <section>
+                            <h2 class="block-title">Campeonatos <span class="counter" id="br-competition-count">0</span></h2>
+                            <div class="br-picker" id="br-competition-picker">
+                                <input class="field field--on-surface" id="br-competition-search" autocomplete="off" placeholder="Buscar para adicionar…" aria-label="Buscar campeonatos">
+                                <div class="br-results is-hidden" id="br-competition-results"></div>
+                            </div>
+                            <div class="br-list" id="br-competition-list"></div>
+                            <div class="status-message is-hidden" id="br-competition-empty">Nenhum campeonato em destaque. Adicione um campeonato acima.</div>
                         </section>
                         <section>
                             <h2 class="block-title">Narradores <span class="counter" id="br-commentary-count">0</span></h2>
@@ -896,10 +906,10 @@
     <script src="js/ui-components.js"></script>
     <script src="js/banner.js"></script>
     <script src="js/admin-banners.js"></script>
-    <script src="js/admin-browse.js"></script>
-    <script src="js/admin-catalog.js?v=details3"></script>
+    <script src="js/admin-browse.js?v=competitions1"></script>
+    <script src="js/admin-catalog.js?v=sports1"></script>
     <script src="js/api_service.js"></script>
-    <script src="js/managers.js?v=details3"></script>
+    <script src="js/managers.js?v=sports1"></script>
     <script src="https://accounts.google.com/gsi/client" async></script>
     <script>
 const AdminDownloads = (() => {

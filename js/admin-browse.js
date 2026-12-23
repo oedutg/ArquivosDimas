@@ -9,9 +9,11 @@ const AdminBrowse = (() => {
     const NARRATOR_FIELD = 'narrator';
     const KINDS = {
         team:       { title: 'Times',      host: 'br-team',       placeholder: 'Buscar time…',      image: n => `teams_logos/${slug(n, '-')}.svg` },
+        competition:{ title: 'Campeonatos', host: 'br-competition', placeholder: 'Buscar campeonato…', image: () => '' },
         commentary: { title: 'Narradores', host: 'br-commentary', placeholder: 'Buscar narrador…', image: n => `people_icon/${slug(n, '_')}.png` },
     };
     const api = path => `${CONFIG.HOME_BROWSE_API_BASE}/admin${path}`;
+    const itemPath = (kind,id) => '/'+(kind==='competition'?'competition/':'')+id;
     const $ = id => document.getElementById(id);
     let items = [], loaded = false;
 
@@ -76,7 +78,7 @@ const AdminBrowse = (() => {
         if (btn.dataset.act === 'up') return move(kind, id, -1);
         if (btn.dataset.act === 'down') return move(kind, id, 1);
         if (btn.dataset.act === 'remove') {
-            const res = await admFetch(api('/' + id), { method: 'DELETE' });
+            const res = await admFetch(api(itemPath(kind,id)), { method: 'DELETE' });
             if (!res.ok) return notify('Erro ao remover.');
             load(true);
         }
@@ -85,10 +87,10 @@ const AdminBrowse = (() => {
     // Edição de texto/imagem: salva ao sair do campo, se mudou
     async function onChange(e) {
         const input = e.target.closest('[data-f]'); if (!input) return;
-        const row = input.closest('.br-row'), it = items.find(i => i.id === +row.dataset.id);
+        const row = input.closest('.br-row'), it = items.find(i => i.kind === row.dataset.kind && i.id === +row.dataset.id);
         const label = row.querySelector('[data-f=label]').value.trim(), image = row.querySelector('[data-f=image]').value.trim();
         if (!it || (label === it.label && image === it.image)) return;
-        const res = await admFetch(api('/' + it.id), json('PUT', { label, image }));
+        const res = await admFetch(api(itemPath(it.kind,it.id)), json('PUT', { label, image }));
         const d = await res.json().catch(() => ({}));
         if (!res.ok) { notify(d.error || 'Erro ao salvar.'); return load(true); }
         it.label = label; it.image = image;
@@ -101,7 +103,7 @@ const AdminBrowse = (() => {
     // tokens administrativos nem a pesquisa digitada ao servidor externo.
     const directoryCache = new Map();
     async function search(kind, q) {
-        const endpoint = kind === 'team' ? 'teams' : 'commentary';
+        const endpoint = kind === 'team' ? 'teams' : kind === 'competition' ? 'competitions' : 'commentary';
         let cached = directoryCache.get(endpoint);
         if (!cached) {
             const res = await fetch(`${CONFIG.DIRECTORY_API_BASE}/${endpoint}`, { credentials: 'omit', headers: { Accept: 'application/json' } });
@@ -118,15 +120,15 @@ const AdminBrowse = (() => {
     function bindSearch(kind) {
         const cfg = KINDS[kind], input = $(cfg.host + '-search'), box = $(cfg.host + '-results');
         let timer = null, seq = 0;
-        const close = () => { box.classList.add('is-hidden'); box.innerHTML = ''; };
+        const close = () => { ++seq; box.classList.add('is-hidden'); box.innerHTML = ''; };
         const pick = (name, image) => { input.value = ''; close(); add(kind, name, { image }); };
 
         input.addEventListener('input', () => {
             clearTimeout(timer);
             const q = input.value.trim();
+            const my = ++seq;
             if (!q) return close();
             timer = setTimeout(async () => {
-                const my = ++seq;
                 let found = [];
                 try { found = await search(kind, q); } catch { /* sem sugestões: ainda permite adicionar manualmente */ }
                 if (my !== seq) return;

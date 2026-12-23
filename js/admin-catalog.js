@@ -4,6 +4,7 @@ const AdminCatalog=(()=>{
  const kickoff=g=>{try{const m=JSON.parse(g.metadata);return m.kickoff_excel||m.kickoff_api||g.date}catch{return g.date}};
 
  const metaOf=g=>{try{return JSON.parse(g.metadata)||{}}catch{return {}}};
+ const sportLabels={football:'Futebol',multisport:'Outros esportes',motor:'Automobilismo'};
  const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
  const localTeams=Object.fromEntries(['brasil','argentina','espanha','atletico-mg','athletico','bahia','botafogo','chapecoense','corinthians','coritiba','cruzeiro','flamengo','fluminense','gremio','internacional','mirassol','palmeiras','red_bull_bragantino','remo','santos','são_paulo','vasco','vitoria'].map(n=>[norm(n),'/teams_logos/'+encodeURIComponent(n)+'.svg']));
  localTeams.rbbragantino=localTeams.redbullbragantino;
@@ -21,6 +22,7 @@ const AdminCatalog=(()=>{
  const sourceLabel=ss=>{const n=ss.length,a=available(ss);return '<span class="cat-status '+(a?'cat-positive':'cat-muted')+'"><i></i>'+a+' de '+n+' '+(n===1?'fonte disponível':'fontes disponíveis')+'</span>';};
  function matchMarkup(g,ss,hero=false){
   const m=metaOf(g),team=(name,goals,logo,win)=>'<span class="cat-team '+(win?'cat-winner':'')+'">'+crest(name,logo||localTeams[norm(name)])+'<span class="cat-team-name">'+esc(name)+'</span><span class="cat-score">'+esc(goals??'–')+'</span></span>';
+  if(g.sport&&g.sport!=='football')return '<span class="cat-match-head">'+crest(g.competition,m.custom_logos?.competition||m.competition_logo,'competition')+'<span class="cat-competition"><strong>'+esc(g.competition)+'</strong><span>'+esc(sportLabels[g.sport]+' · '+Utils.formatMatchDate(kickoff(g)))+'</span></span></span><span class="cat-teams"><strong>'+esc(g.home)+'</strong>'+ (g.phase?'<span>'+esc(g.phase)+'</span>':'')+'</span><span class="cat-match-foot">'+sourceLabel(ss)+'<span class="cat-match-price">'+esc(amount(m.price_cents)||'Valor padrão')+'</span></span>';
   const scored=g.home_goals!=null&&g.away_goals!=null,homeWin=scored&&Number(g.home_goals)>Number(g.away_goals),awayWin=scored&&Number(g.away_goals)>Number(g.home_goals);
   const names=[...new Set(ss.map(s=>s.station).filter(Boolean))],p=amount(m.price_cents),custom=ss.some(s=>amount(m.source_prices?.[s.id]));
   return '<span class="cat-match-head">'+crest(g.competition,m.custom_logos?.competition||m.competition_logo,'competition')+'<span class="cat-competition"><strong>'+esc(g.competition||'Campeonato não informado')+'</strong><span>'+esc(g.phase||'')+(g.phase?' · ':'')+esc(Utils.formatMatchDate(kickoff(g)))+'</span></span>'+(!hero?'<span class="cat-chevron" aria-hidden="true">›</span>':'')+'</span>'
@@ -45,11 +47,11 @@ const AdminCatalog=(()=>{
  function message(s){$('cat-message').textContent=s;}
  async function load(p=1){
   page=p;game=null;editing=null;openSections.clear();$('cat-editor').hidden=true;$('cat-create').hidden=true;$('cat-list').hidden=false;message('Carregando…');
-  try{const q=new URLSearchParams({page,max_items:20,q:$('cat-search').value}),d=await api('?'+q);total=d.pagination.total_pages;
+  try{const q=new URLSearchParams({page,max_items:20,q:$('cat-search').value,sport:$('cat-sport-filter').value}),d=await api('?'+q);total=d.pagination.total_pages;
    $('cat-results').innerHTML=d.data.map(g=>'<button type="button" class="cat-match" data-game="'+esc(g.id)+'">'+matchMarkup(g,g.sources||[])+'</button>').join('')||'<p class="cat-empty">Nenhum jogo encontrado.</p>';logos($('cat-results'));
    $('cat-results').querySelectorAll('[data-game]').forEach(b=>b.onclick=()=>open(b.dataset.game));
    $('cat-prev').disabled=page<=1;$('cat-next').disabled=page>=total;
-   message(d.pagination.total_items+' jogos');$('cat-page').textContent=page+' de '+total;
+   message(d.pagination.total_items+' eventos');$('cat-page').textContent=page+' de '+total;
   }catch(e){message(e.message);}
  }
  async function open(id){
@@ -58,23 +60,24 @@ const AdminCatalog=(()=>{
    const meta=metaOf(game);$('cat-match-detail').innerHTML=matchMarkup(game,d.sources||[],true);logos($('cat-match-detail'));
    message(meta.external_id?'Informações cruzadas com a API.':meta.created_manually?'Cadastro manual.':'Dados da planilha.');
    const box=$('cat-sources');box.replaceChildren();
-   const g=group('Informações do jogo',box,'match');
-   for(const [key,label,type] of [['home','Mandante'],['away','Visitante'],['home_goals','Gols do mandante','number'],['away_goals','Gols do visitante','number'],['competition','Campeonato'],['phase','Fase / rodada'],['date','Data','date']]){
+   const football=!game.sport||game.sport==='football';
+   const g=group(football?'Informações do jogo':'Informações do evento · '+sportLabels[game.sport],box,'match');
+   for(const [key,label,type] of (football?[['home','Mandante'],['away','Visitante'],['home_goals','Gols do mandante','number'],['away_goals','Gols do visitante','number'],['competition','Campeonato'],['phase','Fase / rodada'],['date','Data','date']]:[['home','Nome do evento'],['competition','Campeonato / modalidade'],['phase','Etapa / fase'],['date','Data','date']])){
     field(g,label,game[key],type,v=>save('',{field:key,value:type==='number'?(v===''?null:Number(v)):v}),true);
    }
    for(const [k,label] of [['city','Cidade'],['region','Estado / região']])field(g,label,meta.location_override?.[k]||meta.location?.[k]||meta.details?.venue?.[k]||'','text',v=>save('',{field:k,value:v}));
    note(g,'Cidade e região podem ser corrigidas manualmente. Campo vazio restaura os dados da API, se existirem.');
    const lg=group('Logos da partida',box,'logos');
-   for(const [key,label,kind] of logoFields)field(lg,label,meta.custom_logos?.[kind]||'','url',v=>save('',{field:key,value:v.trim()}));
+   for(const [key,label,kind] of logoFields.filter(x=>football||x[2]==='competition'))field(lg,label,meta.custom_logos?.[kind]||'','url',v=>save('',{field:key,value:v.trim()}));
    note(lg,'Use um link público HTTPS direto para a imagem. Campo vazio restaura a logo automática da partida.');
    galleryEditor(box,d.images||[],game.id);
    const pricing=group('Preço do jogo · Pix',box,'price','<strong>Preço do jogo · Pix</strong><span class="cat-group-value">'+esc(amount(meta.price_cents)||'Valor padrão')+'</span><span class="cat-expand" aria-hidden="true">⌄</span>');
    field(pricing,'Valor individual (R$)',decimal(meta.price_cents),'price',v=>save('',{field:'price_cents',value:price(v)}));
    note(pricing,'Vazio: usa o valor por usuário ou valor base do Mercado Pago. Uma fonte com preço próprio tem prioridade.');
-   const apiCard=group('Associação esportiva',box,'api','<strong>Associação esportiva</strong><span class="cat-group-value">'+(meta.external_id?'Associado':'Sem associação')+'</span><span class="cat-expand" aria-hidden="true">⌄</span>');
+   if(football){const apiCard=group('Associação esportiva',box,'api','<strong>Associação esportiva</strong><span class="cat-group-value">'+(meta.external_id?'Associado':'Sem associação')+'</span><span class="cat-expand" aria-hidden="true">⌄</span>');
    field(apiCard,'ID na API de informações',meta.external_id||'','text',async v=>{await api('/'+game.id+'/enrich',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({external_id:v})});});
    note(apiCard,'Salvar o ID consulta a API. Alterar os dados de identificação do jogo remove a associação anterior.');
-   const automatic=button('Cruzar automaticamente','btn-ghost');automatic.onclick=()=>enrich();apiCard.append(automatic);
+   const automatic=button('Cruzar automaticamente','btn-ghost');automatic.onclick=()=>enrich();apiCard.append(automatic);}
    const sh=document.createElement('h3');sh.className='cat-sources-heading';sh.textContent='Fontes · '+d.sources.length;box.append(sh);
    d.sources.forEach(s=>form(s,meta));logos(box);
    const add=button('+ Adicionar fonte','btn-primary');add.style.margin='12px 0';add.onclick=()=>{if(editing){message('Salve ou cancele a edição atual.');return;}add.remove();form({},meta,true);};box.append(add);if(isDifferent)$('cat-back').scrollIntoView({block:'start'});
@@ -166,11 +169,12 @@ const AdminCatalog=(()=>{
   catch(e){message(e.message);}finally{editing=null;}
  }
 
- function createView(mode='manual',selected=null){
-  game=null;editing=null;openSections.clear();$('cat-list').hidden=true;$('cat-editor').hidden=true;const root=$('cat-create');root.hidden=false;root.replaceChildren();message('Nova partida');
+ function createView(mode='manual',selected=null,sport='football'){
+  game=null;editing=null;openSections.clear();$('cat-list').hidden=true;$('cat-editor').hidden=true;const root=$('cat-create');root.hidden=false;root.replaceChildren();message(sport==='football'?'Nova partida':'Novo evento');
   const back=button('‹ Voltar ao acervo');back.onclick=()=>load(page);root.append(back);
+  const categories=document.createElement('div');categories.className='cat-create-actions';for(const [key,label] of Object.entries(sportLabels)){const b=button(label,sport===key?'btn-primary':'btn-ghost');b.onclick=()=>createView('manual',null,key);categories.append(b);}root.append(categories);
   const modes=document.createElement('div');modes.className='cat-create-actions';
-  for(const [key,label] of [['manual','Cadastro manual'],['api','Buscar na API']]){const b=button(label,mode===key?'btn-primary':'btn-ghost');b.onclick=()=>createView(key);modes.append(b);}root.append(modes);
+  for(const [key,label] of (sport==='football'?[['manual','Cadastro manual'],['api','Buscar na API']]:[['manual','Cadastro manual']])){const b=button(label,mode===key?'btn-primary':'btn-ghost');b.onclick=()=>createView(key,null,sport);modes.append(b);}root.append(modes);
   function addField(f,k,label,type,value,required=false,readonly=false){
    const l=document.createElement('label');l.className='cat-field';l.textContent=label;const i=inputFor(type,value);i.name=k;i.required=required;i.readOnly=readonly;if(type==='number')i.max='999';l.append(i);f.append(l);return i;
   }
@@ -189,24 +193,25 @@ const AdminCatalog=(()=>{
    }
    f.onsubmit=e=>{e.preventDefault();search();};return;
   }
-  const c=card(selected?'Confirmar partida da API':'Dados da partida',root),f=document.createElement('form');c.append(f);
+  const c=card(selected?'Confirmar partida da API':sport==='football'?'Dados da partida':'Dados do evento',root),f=document.createElement('form');c.append(f);
   if(selected)note(c,'Confira as informações. Os dados esportivos serão consultados novamente ao salvar.');
-  const fields=[['home','Mandante','text',true],['away','Visitante','text',true],['competition','Campeonato','text',true],['phase','Fase / rodada','text',false],['date','Data','date',true],['time','Horário (Brasília)','time',false],['home_goals','Gols do mandante','number',false],['away_goals','Gols do visitante','number',false]];
+  const fields=sport==='football'?[['home','Mandante','text',true],['away','Visitante','text',true],['competition','Campeonato','text',true],['phase','Fase / rodada','text',false],['date','Data','date',true],['time','Horário (Brasília)','time',false],['home_goals','Gols do mandante','number',false],['away_goals','Gols do visitante','number',false]]:[['home','Nome do evento','text',true],['competition','Campeonato / modalidade','text',true],['phase','Etapa / fase','text',false],['date','Data','date',true],['time','Horário (Brasília)','time',false]];
   for(const [k,l,t,req] of fields)addField(f,k,l,t,selected?.[k]??'',req,!!selected);
   addField(f,'city','Cidade','text',selected?.city||'');addField(f,'region','Estado / região','text',selected?.region||'');
-  for(const [key,label] of logoFields)addField(f,key,label,'url','');
+  for(const [key,label] of logoFields.filter(x=>sport==='football'||x[2]==='competition'))addField(f,key,label,'url','');
   addField(f,'price_cents','Preço individual (R$)','price','');
   note(f,'O jogo ficará no painel e aparecerá no catálogo público depois que você cadastrar uma fonte própria.');
-  const b=button('Salvar partida','btn-primary');b.type='submit';f.append(b);
+  const b=button(sport==='football'?'Salvar partida':'Salvar evento','btn-primary');b.type='submit';f.append(b);
   const feedback=document.createElement('div');feedback.setAttribute('role','status');f.append(feedback);
   f.onsubmit=async e=>{e.preventDefault();b.disabled=true;feedback.replaceChildren();try{
-    const x=Object.fromEntries(new FormData(f));x.price_cents=price(x.price_cents);for(const k of ['home_goals','away_goals'])x[k]=x[k]===''?null:Number(x[k]);if(selected)x.external_id=selected.external_id;
-    const d=await api('',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(x)});await open(d.id);message('Partida cadastrada. Adicione sua fonte de vídeo.');
+    const x=Object.fromEntries(new FormData(f));x.sport=sport;x.price_cents=price(x.price_cents);if(sport==='football')for(const k of ['home_goals','away_goals'])x[k]=x[k]===''?null:Number(x[k]);if(selected)x.external_id=selected.external_id;
+    const d=await api('',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(x)});await open(d.id);message('Evento cadastrado. Adicione sua fonte de vídeo.');
    }catch(e){note(feedback,e.message);if(e.existing_id){const existing=button('Abrir partida existente','btn-primary');existing.onclick=()=>open(e.existing_id);feedback.append(existing);}}finally{b.disabled=false;}
   };
  }
  document.addEventListener('DOMContentLoaded',()=>{
-  $('cat-add-game').onclick=()=>createView();
+  $('cat-add-game').onclick=()=>createView('manual',null,$('cat-sport-filter').value==='all'?'football':$('cat-sport-filter').value);
+  $('cat-sport-filter').onchange=()=>load(1);
   $('cat-filter').onsubmit=e=>{e.preventDefault();load(1);};
   $('cat-prev').onclick=()=>load(page-1);$('cat-next').onclick=()=>load(page+1);$('cat-back').onclick=()=>{if(!editing||confirm('Descartar a edição atual?'))load(page);};
  });
