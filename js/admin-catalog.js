@@ -7,6 +7,8 @@ const AdminCatalog=(()=>{
  const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
  const localTeams=Object.fromEntries(['brasil','argentina','espanha','atletico-mg','athletico','bahia','botafogo','chapecoense','corinthians','coritiba','cruzeiro','flamengo','fluminense','gremio','internacional','mirassol','palmeiras','red_bull_bragantino','remo','santos','são_paulo','vasco','vitoria'].map(n=>[norm(n),'/teams_logos/'+encodeURIComponent(n)+'.svg']));
  localTeams.rbbragantino=localTeams.redbullbragantino;
+ const stationLogo=(s,m)=>m.source_logo_overrides?.[s.id]||(norm(s.station)==='fanatiz'?'/channel_logos/fanatiz.svg':'')||m.station_logos?.[norm(s.station)+(norm(s.station)==='sportv'&&/4k/i.test(s.quality||'')?'4k':'')]||m.station_logos?.[norm(s.station)]||'';
+ const logoFields=[['home_logo_url','Logo do mandante (URL)','home'],['away_logo_url','Logo do visitante (URL)','away'],['competition_logo_url','Logo do campeonato (URL)','competition']];
  const logoUrl=v=>{try{const u=new URL(String(v||''),location.origin);if(u.protocol!=='https:'||u.username||u.password||!v)return '';if(u.origin===location.origin&&!/^\/(?:teams_logos|competition_logos|channel_logos)\//.test(u.pathname))return '';return u.href;}catch{return '';}};
  const initials=n=>String(n||'').trim().split(/[\s-]+/).filter(Boolean).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'–';
  function crest(name,url,kind='team'){
@@ -21,15 +23,14 @@ const AdminCatalog=(()=>{
   const m=metaOf(g),team=(name,goals,logo,win)=>'<span class="cat-team '+(win?'cat-winner':'')+'">'+crest(name,logo||localTeams[norm(name)])+'<span class="cat-team-name">'+esc(name)+'</span><span class="cat-score">'+esc(goals??'–')+'</span></span>';
   const scored=g.home_goals!=null&&g.away_goals!=null,homeWin=scored&&Number(g.home_goals)>Number(g.away_goals),awayWin=scored&&Number(g.away_goals)>Number(g.home_goals);
   const names=[...new Set(ss.map(s=>s.station).filter(Boolean))],p=amount(m.price_cents),custom=ss.some(s=>amount(m.source_prices?.[s.id]));
-  return '<span class="cat-match-head">'+crest(g.competition,m.competition_logo,'competition')+'<span class="cat-competition"><strong>'+esc(g.competition||'Campeonato não informado')+'</strong><span>'+esc(g.phase||'')+(g.phase?' · ':'')+esc(Utils.formatMatchDate(kickoff(g)))+'</span></span>'+(!hero?'<span class="cat-chevron" aria-hidden="true">›</span>':'')+'</span>'
-    +'<span class="cat-teams">'+team(g.home,g.home_goals,m.home_logo,homeWin)+team(g.away,g.away_goals,m.away_logo,awayWin)+'</span>'
+  return '<span class="cat-match-head">'+crest(g.competition,m.custom_logos?.competition||m.competition_logo,'competition')+'<span class="cat-competition"><strong>'+esc(g.competition||'Campeonato não informado')+'</strong><span>'+esc(g.phase||'')+(g.phase?' · ':'')+esc(Utils.formatMatchDate(kickoff(g)))+'</span></span>'+(!hero?'<span class="cat-chevron" aria-hidden="true">›</span>':'')+'</span>'
+    +'<span class="cat-teams">'+team(g.home,g.home_goals,m.custom_logos?.home||m.home_logo,homeWin)+team(g.away,g.away_goals,m.custom_logos?.away||m.away_logo,awayWin)+'</span>'
     +'<span class="cat-match-foot">'+sourceLabel(ss)+'<span class="cat-match-price">'+esc(custom?'Preço por fonte':p||'Valor padrão')+'</span></span>'
     +(names.length?'<span class="cat-stations">'+esc(names.join(' · '))+'</span>':'');
  }
  function sourceSummary(s,m){
-  const key=norm(s.station)+(norm(s.station)==='sportv'&&/4k/i.test(s.quality||'')?'4k':'');
   const p=amount(m.source_prices?.[s.id]),inherited=amount(m.price_cents);
-  return crest(s.station,m.station_logos?.[key]||m.station_logos?.[norm(s.station)],'station')+'<span class="cat-source-title"><strong>'+esc(s.station||'Fonte sem emissora')+'</strong><span>'+esc([s.quality,s.audio,s.duration].filter(Boolean).join(' · ')||'Dados técnicos não informados')+'</span></span>'
+  return crest(s.station,stationLogo(s,m),'station')+'<span class="cat-source-title"><strong>'+esc(s.station||'Fonte sem emissora')+'</strong><span>'+esc([s.quality,s.audio,s.duration].filter(Boolean).join(' · ')||'Dados técnicos não informados')+'</span></span>'
   +'<span class="cat-source-aside"><span class="cat-status '+(s.active?'cat-positive':'cat-muted')+'"><i></i>'+(s.active?'Disponível':'Indisponível')+'</span><span>'+esc(p||inherited||'Valor padrão')+'</span></span><span class="cat-expand" aria-hidden="true">⌄</span>';
  }
  const openSections=new Set();
@@ -61,6 +62,9 @@ const AdminCatalog=(()=>{
    for(const [key,label,type] of [['home','Mandante'],['away','Visitante'],['home_goals','Gols do mandante','number'],['away_goals','Gols do visitante','number'],['competition','Campeonato'],['phase','Fase / rodada'],['date','Data','date']]){
     field(g,label,game[key],type,v=>save('',{field:key,value:type==='number'?(v===''?null:Number(v)):v}),true);
    }
+   const lg=group('Logos da partida',box,'logos');
+   for(const [key,label,kind] of logoFields)field(lg,label,meta.custom_logos?.[kind]||'','url',v=>save('',{field:key,value:v.trim()}));
+   note(lg,'Use um link público HTTPS direto para a imagem. Campo vazio restaura a logo automática da partida.');
    galleryEditor(box,d.images||[],game.id);
    const pricing=group('Preço do jogo · Pix',box,'price','<strong>Preço do jogo · Pix</strong><span class="cat-group-value">'+esc(amount(meta.price_cents)||'Valor padrão')+'</span><span class="cat-expand" aria-hidden="true">⌄</span>');
    field(pricing,'Valor individual (R$)',decimal(meta.price_cents),'price',v=>save('',{field:'price_cents',value:price(v)}));
@@ -114,6 +118,7 @@ const AdminCatalog=(()=>{
  function inputFor(type,value){
   const i=document.createElement('input');i.type=type==='price'?'text':type||'text';if(type==='price'){i.inputMode='decimal';i.placeholder='Herdar valor';}
   if(type==='number'){i.min='0';i.step='1';}
+  if(type==='url'){i.placeholder='https://exemplo.com/logo.png';i.maxLength=2048;i.autocomplete='off';}
   if(type==='checkbox')i.checked=!!value;else i.value=value??'';return i;
  }
  function field(c,label,value,type,commit,identity=false){
@@ -129,7 +134,7 @@ const AdminCatalog=(()=>{
   const valueNow=()=>type==='checkbox'?i.checked:i.value;
   pencil.onclick=()=>{if(editing){message('Salve ou cancele a edição atual.');return;}editing=row;i.disabled=false;pencil.hidden=true;ok.hidden=cancel.hidden=false;row.classList.add('editing');i.focus();};
   cancel.onclick=()=>{if(type==='checkbox')i.checked=!!value;else i.value=value??'';i.disabled=true;pencil.hidden=false;ok.hidden=cancel.hidden=true;editing=null;row.classList.remove('editing');};
-  ok.onclick=async()=>{if(identity&&String(valueNow())!==String(value??'')&&['Mandante','Visitante','Gols do mandante','Gols do visitante','Campeonato','Data'].includes(label)&&!confirm('Alterar este campo desvincula as estatísticas associadas. Continuar?'))return;
+  ok.onclick=async()=>{if(type==='url'&&i.value.trim()&&!i.checkValidity()){message('Informe uma URL HTTPS válida.');i.reportValidity();return;}if(identity&&String(valueNow())!==String(value??'')&&['Mandante','Visitante','Gols do mandante','Gols do visitante','Campeonato','Data'].includes(label)&&!confirm('Alterar este campo desvincula as estatísticas associadas. Continuar?'))return;
    ok.disabled=cancel.disabled=i.disabled=true;try{await commit(valueNow());await open(game.id);message('Campo salvo.');}catch(e){message(e.message);ok.disabled=cancel.disabled=i.disabled=false;}};
   i.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();ok.click();}if(e.key==='Escape')cancel.click();});
  }
@@ -138,12 +143,14 @@ const AdminCatalog=(()=>{
   if(!isNew){
    note(c,'ID da fonte: '+s.id);
    for(const [k,label,type] of specs)field(c,label,s[k],type,v=>save('/sources',{id:s.id,field:k,value:type==='number'?(v===''?null:Number(v)):v}));
+   field(c,'Logo da emissora (URL)',meta.source_logo_overrides?.[s.id]||'','url',v=>save('/sources',{id:s.id,field:'station_logo_url',value:v.trim()}));
+   note(c,'Vazio: usa a logo automática da emissora.');
    field(c,'Preço da fonte (R$)',decimal(meta.source_prices?.[s.id]),'price',v=>save('/sources',{id:s.id,field:'price_cents',value:price(v)}));
    note(c,'Vazio: herda o preço do jogo ou o valor padrão.');return;
   }
   editing=c;
   const f=document.createElement('form');c.append(f);
-  for(const [k,label,type] of [...specs,['price_cents','Preço da fonte (R$)','price']]){
+  for(const [k,label,type] of [...specs,['station_logo_url','Logo da emissora (URL)','url'],['price_cents','Preço da fonte (R$)','price']]){
    const l=document.createElement('label');l.className='cat-field';l.textContent=label;const i=inputFor(type,s[k]);i.name=k;i.required=k==='station';l.append(i);f.append(l);
   }
   const b=button('Salvar fonte','btn-primary');b.type='submit';const cancel=button('Cancelar');cancel.onclick=()=>open(game.id);f.append(cancel,b);
@@ -182,6 +189,7 @@ const AdminCatalog=(()=>{
   if(selected)note(c,'Confira as informações. Os dados esportivos serão consultados novamente ao salvar.');
   const fields=[['home','Mandante','text',true],['away','Visitante','text',true],['competition','Campeonato','text',true],['phase','Fase / rodada','text',false],['date','Data','date',true],['time','Horário (Brasília)','time',false],['home_goals','Gols do mandante','number',false],['away_goals','Gols do visitante','number',false]];
   for(const [k,l,t,req] of fields)addField(f,k,l,t,selected?.[k]??'',req,!!selected);
+  for(const [key,label] of logoFields)addField(f,key,label,'url','');
   addField(f,'price_cents','Preço individual (R$)','price','');
   note(f,'O jogo ficará no painel e aparecerá no catálogo público depois que você cadastrar uma fonte própria.');
   const b=button('Salvar partida','btn-primary');b.type='submit';f.append(b);

@@ -29,12 +29,21 @@ async function saveGallery(r,db,g){
 const localTeams=Object.fromEntries(['brasil','argentina','espanha','atletico-mg','athletico','bahia','botafogo','chapecoense','corinthians','coritiba','cruzeiro','flamengo','fluminense','gremio','internacional','mirassol','palmeiras','red_bull_bragantino','remo','santos','são_paulo','vasco','vitoria'].map(n=>[norm(n),'/teams_logos/'+encodeURIComponent(n)+'.svg']));
 localTeams.rbbragantino=localTeams.redbullbragantino;
 const teamLogo=name=>localTeams[norm(name)]||'';
-function source(s,m={}){return {id:s.id,available:!!s.active,station:{name:s.station,logo:m.station_logos?.[norm(s.station)+(norm(s.station)==='sportv'&&/4k/i.test(s.quality||'')?'4k':'')]||m.station_logos?.[norm(s.station)]||'',origem:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio};}
+// Public image URLs are stored, never fetched by this Worker.
+const logoFields={home_logo_url:'home',away_logo_url:'away',competition_logo_url:'competition'};
+function customLogo(v){
+ if(v===null||v==='')return null;
+ if(typeof v!=='string'||v.length>2048||/[\u0000-\u0020\u007f"'<>]/.test(v))throw Error('Informe uma URL pública HTTPS válida para a logo.');
+ const u=url(v);if(!u)throw Error('Informe uma URL pública HTTPS válida para a logo.');
+ return u;
+}
+const stationLogo=(s,m)=>m.source_logo_overrides?.[s.id]||(norm(s.station)==='fanatiz'?'/channel_logos/fanatiz.svg':'')||m.station_logos?.[norm(s.station)+(norm(s.station)==='sportv'&&/4k/i.test(s.quality||'')?'4k':'')]||m.station_logos?.[norm(s.station)]||'';
+function source(s,m={}){return {id:s.id,available:!!s.active,station:{name:s.station,logo:stationLogo(s,m),origem:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio};}
 function item(g,ss,selected,detail=false){
  const m=metadata(g),s=selected||ss.find(s=>s.active)||ss[0]||{}, info=detail?(m.details||{}):{};
  return {...info,id:selected?s.id:g.id,game_id:g.id,sport:'football',available:selected?!!selected.active:ss.some(s=>s.active),utcDate:m.kickoff_excel||m.kickoff_api||g.date,date:g.date,
- home_team:{...(info.home_team||{}),name:g.home,goals:g.home_goals,logo:m.home_logo||teamLogo(g.home)},away_team:{...(info.away_team||{}),name:g.away,goals:g.away_goals,logo:m.away_logo||teamLogo(g.away)},
- competition:{name:g.competition,phase:g.phase,logo:m.competition_logo||''},championship:{name:g.competition,phase:g.phase},score:{...(info.score||{}),...score(g)},
+ home_team:{...(info.home_team||{}),name:g.home,goals:g.home_goals,logo:m.custom_logos?.home||m.home_logo||teamLogo(g.home)},away_team:{...(info.away_team||{}),name:g.away,goals:g.away_goals,logo:m.custom_logos?.away||m.away_logo||teamLogo(g.away)},
+ competition:{name:g.competition,phase:g.phase,logo:m.custom_logos?.competition||m.competition_logo||''},championship:{name:g.competition,phase:g.phase},score:{...(info.score||{}),...score(g)},
  station:source(s,m).station,technical_details:{video_quality:s.quality,audio_format:s.audio,duration:s.duration,file_size:s.file_size,video_bitrate:s.bitrate},
  additional_info:(s.notes||'').replace(/https?:\/\/\S+/gi,''),sources:ss.map(x=>source(x,m)),has_embed_video:false};
 }
@@ -71,7 +80,7 @@ export async function catalogPublic(r,env,path,method){
  const sub=path.slice(base.length),p=new URL(r.url).searchParams,db=env.DB;
  if(sub==='/changelog')return json({success:true,data:[],pagination:{total_items:0,total_pages:1,current_page:1}});
  if(sub.startsWith('/directory/')){
-  const kind=sub.split('/').pop(), queries={teams:"SELECT name,count(*) matches,max(image) image FROM (SELECT home name,json_extract(metadata,'$.home_logo') image FROM owner_catalog_games g UNION ALL SELECT away name,json_extract(metadata,'$.away_logo') image FROM owner_catalog_games g) GROUP BY name",competitions:"SELECT competition name,count(*) matches,max(json_extract(metadata,'$.competition_logo')) image FROM owner_catalog_games g GROUP BY competition",commentary:"SELECT commentary name,count(DISTINCT game_id) matches FROM owner_catalog_sources GROUP BY commentary"};
+  const kind=sub.split('/').pop(), queries={teams:"SELECT name,count(*) matches,max(image) image FROM (SELECT home name,coalesce(json_extract(metadata,'$.custom_logos.home'),json_extract(metadata,'$.home_logo')) image FROM owner_catalog_games g UNION ALL SELECT away name,coalesce(json_extract(metadata,'$.custom_logos.away'),json_extract(metadata,'$.away_logo')) image FROM owner_catalog_games g) GROUP BY name",competitions:"SELECT competition name,count(*) matches,max(coalesce(json_extract(metadata,'$.custom_logos.competition'),json_extract(metadata,'$.competition_logo'))) image FROM owner_catalog_games g GROUP BY competition",commentary:"SELECT commentary name,count(DISTINCT game_id) matches FROM owner_catalog_sources GROUP BY commentary"};
   if(!queries[kind])return err('Não encontrado',404);
   return json({items:(await rows(db,queries[kind])).filter(x=>x.name).map(x=>({...x,sport:'football'}))});
  }
@@ -149,6 +158,7 @@ async function createGame(r,db){
    v=externalMatch(raw);m={external_id:String(x.external_id),home_logo:v.home_logo,away_logo:v.away_logo,competition_logo:v.competition_logo};
   }catch{return err('Não foi possível consultar a partida na API.',502);}
  }
+ try{for(const [field,key] of Object.entries(logoFields)){if(Object.hasOwn(x,field)){const logo=customLogo(x[field]);if(logo)(m.custom_logos??={})[key]=logo;}}}catch(e){return err(e.message);}
  const home=safe(v.home),away=safe(v.away),competition=safe(v.competition),phase=safe(v.phase),date=v.date,time=v.time||'',hg=v.home_goals??null,ag=v.away_goals??null,price=x.price_cents??null;
  if(!home||!away||norm(home)===norm(away)||!competition||!validDate(date)||time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)||!validGoal(hg)||!validGoal(ag)||(hg===null)!==(ag===null)||!validPrice(price))return err('Verifique times, campeonato, data, horário, placar e preço.');
  const rowsOnDate=await rows(db,'SELECT id,home,away,competition,metadata FROM owner_catalog_games WHERE date=?',[date]);
@@ -177,7 +187,10 @@ export async function catalogAdmin(r,env,path,method){
  if(method==='PUT'&&m[2]==='images')return saveGallery(r,db,f.g);
  if(method==='PATCH'&&!m[2]){
   const x=await r.json(),k=x.field,v=x.value;
-  if(k==='price_cents'){
+  if(Object.hasOwn(logoFields,k)){
+   let logo;try{logo=customLogo(v);}catch(e){return err(e.message);}
+   await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({custom_logos:{[logoFields[k]]:logo}}),f.g.id).run();
+  }else if(k==='price_cents'){
    if(!validPrice(v))return err('Informe um valor em centavos maior que zero ou deixe vazio.');
    await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({price_cents:v}),f.g.id).run();
   }else{
@@ -194,9 +207,9 @@ export async function catalogAdmin(r,env,path,method){
    if(val!==f.g[k]&&['date','home','away','competition','home_goals','away_goals'].includes(k)){
     patch.external_id=null;patch.details=null;
     if(k==='date'){patch.kickoff_excel=null;patch.kickoff_api=null;}
-    if(k==='home')patch.home_logo=null;
-    if(k==='away')patch.away_logo=null;
-    if(k==='competition')patch.competition_logo=null;
+    if(k==='home'){patch.home_logo=null;patch.custom_logos={home:null};}
+    if(k==='away'){patch.away_logo=null;patch.custom_logos={away:null};}
+    if(k==='competition'){patch.competition_logo=null;patch.custom_logos={competition:null};}
    }
    await db.prepare('UPDATE owner_catalog_games SET '+k+'=?,metadata=json_patch(metadata,?) WHERE id=?').bind(val,JSON.stringify(patch),f.g.id).run();
   }
@@ -205,7 +218,10 @@ export async function catalogAdmin(r,env,path,method){
  if(method==='PATCH'&&m[2]==='sources'){
   const x=await r.json(),old=f.ss.find(s=>s.id===x.id),k=x.field,v=x.value;
   if(!old)return err('Fonte inválida');
-  if(k==='price_cents'){
+  if(k==='station_logo_url'){
+   let logo;try{logo=customLogo(v);}catch(e){return err(e.message);}
+   await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_logo_overrides:{[old.id]:logo}}),f.g.id).run();
+  }else if(k==='price_cents'){
    if(!validPrice(v))return err('Informe um valor em centavos maior que zero ou deixe vazio.');
    await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_prices:{[old.id]:v}}),f.g.id).run();
   }else{
@@ -215,7 +231,8 @@ export async function catalogAdmin(r,env,path,method){
    if(k==='private_url'&&val&&!url(val))return err('Informe um link HTTPS válido.');
    if(k==='file_size'){val=v===null?null:Number(v);if(val!==null&&(!Number.isSafeInteger(val)||val<0))return err('Tamanho inválido.');}
    if(k==='active'){if(typeof v!=='boolean')return err('Disponibilidade inválida.');val=v?1:0;}
-   await db.prepare('UPDATE owner_catalog_sources SET '+k+'=? WHERE id=? AND game_id=?').bind(val,old.id,f.g.id).run();
+   const update=db.prepare('UPDATE owner_catalog_sources SET '+k+'=? WHERE id=? AND game_id=?').bind(val,old.id,f.g.id);
+   if(k==='station'&&norm(old.station)!==norm(val))await db.batch([update,db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_logo_overrides:{[old.id]:null}}),f.g.id)]);else await update.run();
   }
   return json({ok:true});
  }
@@ -225,12 +242,14 @@ export async function catalogAdmin(r,env,path,method){
   if(x.id&&!old)return err('Fonte inválida');
   if('price_cents' in x&&!validPrice(x.price_cents))return err('Preço inválido.');
   const id=old?.id||'src-'+crypto.randomUUID(),link=safe(x.private_url,2000);
+  let stationLogoValue;try{if(Object.hasOwn(x,'station_logo_url'))stationLogoValue=customLogo(x.station_logo_url);}catch(e){return err(e.message);}
   if(link&&!url(link))return err('Informe um link HTTPS válido.');
   if(!safe(x.station))return err('Informe a emissora ou fonte.');
   const bytes=x.file_size===''||x.file_size==null?null:Number(x.file_size);
   if(bytes!==null&&(!Number.isSafeInteger(bytes)||bytes<0))return err('Tamanho inválido.');
   const insert=db.prepare('INSERT INTO owner_catalog_sources(id,game_id,station,origin,commentary,quality,audio,duration,file_size,bitrate,notes,storage,active,private_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET station=excluded.station,origin=excluded.origin,commentary=excluded.commentary,quality=excluded.quality,audio=excluded.audio,duration=excluded.duration,file_size=excluded.file_size,bitrate=excluded.bitrate,notes=excluded.notes,storage=excluded.storage,active=excluded.active,private_url=excluded.private_url').bind(id,f.g.id,safe(x.station),safe(x.origin),safe(x.commentary),safe(x.quality),safe(x.audio),safe(x.duration),bytes,safe(x.bitrate),safe(x.notes,1000),safe(x.storage),x.active===true?1:0,link);
   const statements=[insert];
+  if(stationLogoValue!==undefined||(old&&norm(old.station)!==norm(x.station)))statements.push(db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_logo_overrides:{[id]:stationLogoValue??null}}),f.g.id));
   if('price_cents' in x)statements.push(db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_prices:{[id]:x.price_cents}}),f.g.id));
   await db.batch(statements);
   return json({ok:true,id});
