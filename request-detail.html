@@ -484,7 +484,19 @@ function buildPaymentSection(o) {
         </div>`);
 }
 
+let retryTimer;
 function renderCpfStep() {
+    const retryAt = Number(_lastOrder?.payment?.retryAt || 0);
+    if (retryAt > Date.now()) {
+        clearInterval(retryTimer);
+        retryTimer = setInterval(() => {
+            const el = document.getElementById('rd-retry');
+            const seconds = Math.max(0, Math.ceil((retryAt-Date.now())/1000));
+            if (!seconds) { clearInterval(retryTimer); loadOrder(); return; }
+            if (el) el.textContent = Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+        },1000);
+        return '<div class="rd-hint">Aguarde <span id="rd-retry">'+Math.ceil((retryAt-Date.now())/1000)+' s</span> para gerar outro PIX.</div>';
+    }
     const value = _lastOrder?.valueEffective;
     const amount = Number(value?.amount);
     if (!value || !Number.isFinite(amount) || amount <= 0) return `<div class="rd-hint">Valor indisponível. Atualize o pedido antes de pagar.</div><a class="button button--block" href="my-requests.html">Cancelar</a>`;
@@ -520,6 +532,7 @@ function renderQrStep() {
             <div class="rd-poll-dot"></div>
             ${t('requestCheckingPayment')}
         </div>
+        <button class="button button--block" onclick="cancelPix(this)">Cancelar PIX</button>
     </div>`;
 }
 
@@ -543,6 +556,23 @@ function cpfValid(cpf) {
     for (let i = 0; i < 10; i++) s += parseInt(d[i]) * (11 - i);
     r = (s * 10) % 11; if (r === 10 || r === 11) r = 0;
     return r === parseInt(d[10]);
+}
+
+async function cancelPix(btn) {
+    if (!confirm('Cancelar este PIX? O código perderá a validade e você deverá aguardar 5 minutos para gerar outro. Seu pedido será mantido.')) return;
+    btn.disabled = true;
+    try {
+        const res = await session.fetch(RD_CFG.paymentsBase+'/payments/'+encodeURIComponent(_payState.mpPaymentId)+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        const data = await res.json();
+        if (!res.ok || data.status !== 'cancelled') throw new Error(data.error || 'Cancelamento não confirmado.');
+        clearInterval(_payState.pollingTimer);
+        _payState.pollingTimer = null;
+        _payState.mpPaymentId = null;
+        _payState.pixCopyPaste = null;
+        _payState.pixQrBase64 = null;
+        await loadOrder();
+    } catch(e) { alert(e.message); await loadOrder(); }
+    finally { btn.disabled = false; }
 }
 
 async function submitCpf() {
@@ -571,6 +601,7 @@ async function submitCpf() {
         const data = await res.json();
 
         if (!res.ok) {
+            if (res.status === 429 && data.retryAt) { await loadOrder(); return; }
             body.innerHTML = `
                 <div class="text-error mb-4">
                     ⚠ ${esc(data.error || t('requestPaymentError'))}
