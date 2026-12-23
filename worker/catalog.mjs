@@ -4,7 +4,7 @@ const err=(error,status=400)=>json({error},status);
 const safe=(v,n=300)=>String(v??'').replace(/[<>]/g,'').trim().slice(0,n);
 const norm=v=>safe(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const url=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&!/["'<>]/.test(v)?u.href:'';}catch{return '';}};
-const publicCols='id,game_id,station,origin,commentary,quality,audio,duration,file_size,bitrate,notes,active';
+const publicCols='id,public_id,game_id,station,origin,commentary,quality,audio,duration,file_size,bitrate,notes,active';
 const active='EXISTS (SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND s.active=1)';
 const rows=async(db,sql,args=[]) => (await db.prepare(sql).bind(...args).all()).results;
 const validPrice=v=>v===null||(Number.isSafeInteger(v)&&v>0&&v<=100000000);
@@ -38,10 +38,11 @@ function customLogo(v){
  return u;
 }
 const stationLogo=(s,m)=>m.source_logo_overrides?.[s.id]||(norm(s.station)==='fanatiz'?'/channel_logos/fanatiz.svg':'')||m.station_logos?.[norm(s.station)+(norm(s.station)==='sportv'&&/4k/i.test(s.quality||'')?'4k':'')]||m.station_logos?.[norm(s.station)]||'';
-function source(s,m={}){return {id:s.id,available:!!s.active,station:{name:s.station,logo:stationLogo(s,m),origem:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio};}
+function source(s,m={}){return {id:s.id,public_id:s.public_id??null,available:!!s.active,station:{name:s.station,logo:stationLogo(s,m),origem:s.origin,source_type:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio};}
 function item(g,ss,selected,detail=false){
  const m=metadata(g),s=selected||ss.find(s=>s.active)||ss[0]||{}, info=detail?(m.details||{}):{};
- return {...info,id:selected?s.id:g.id,game_id:g.id,sport:'football',available:selected?!!selected.active:ss.some(s=>s.active),utcDate:m.kickoff_excel||m.kickoff_api||g.date,date:g.date,
+ const city=m.location_override?.city||m.location?.city||m.details?.venue?.city||'', region=m.location_override?.region||m.location?.region||m.details?.venue?.region||'';
+ return {...info,id:selected?s.id:g.id,public_id:s.public_id??null,city,region,game_id:g.id,sport:'football',available:selected?!!selected.active:ss.some(s=>s.active),utcDate:m.kickoff_excel||m.kickoff_api||g.date,date:g.date,
  home_team:{...(info.home_team||{}),name:g.home,goals:g.home_goals,logo:m.custom_logos?.home||m.home_logo||teamLogo(g.home)},away_team:{...(info.away_team||{}),name:g.away,goals:g.away_goals,logo:m.custom_logos?.away||m.away_logo||teamLogo(g.away)},
  competition:{name:g.competition,phase:g.phase,logo:m.custom_logos?.competition||m.competition_logo||''},championship:{name:g.competition,phase:g.phase},score:{...(info.score||{}),...score(g)},
  station:source(s,m).station,technical_details:{video_quality:s.quality,audio_format:s.audio,duration:s.duration,file_size:s.file_size,video_bitrate:s.bitrate},
@@ -55,7 +56,7 @@ async function listing(db,p,priv=false,history=false){
  const page=Math.max(1,Math.min(10000,Number(p.get('page'))||1)),size=Math.max(1,Math.min(100,Number(p.get('max_items')||p.get('limit'))||52));
  let where=[priv?'1=1':'EXISTS (SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id)'],a=[];
  const q=safe(p.get('q')||p.get('search'),150);
- if(q){where.push("(g.home||' '||g.away||' '||g.competition||' '||g.date||' '||g.id LIKE ? OR EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND (s.station LIKE ? OR s.id LIKE ?)))");a.push('%'+q+'%','%'+q+'%','%'+q+'%');}
+ if(q){where.push("(g.home||' '||g.away||' '||g.competition||' '||g.date||' '||g.id LIKE ? OR EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND (s.station LIKE ? OR s.id LIKE ? OR s.public_id=CAST(? AS INTEGER))))");a.push('%'+q+'%','%'+q+'%','%'+q+'%',/^\d+$/.test(q)?q:'0');}
  if(p.get('team')){where.push('(g.home=? COLLATE NOCASE OR g.away=? COLLATE NOCASE)');a.push(p.get('team'),p.get('team'));}
  if(p.get('competition')||p.get('championship')){where.push('g.competition=? COLLATE NOCASE');a.push(p.get('competition')||p.get('championship'));}
  if(p.get('commentary')){where.push('EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND s.commentary LIKE ?)');a.push('%'+p.get('commentary')+'%');}
@@ -112,7 +113,7 @@ async function enrich(db,g,id){
  if(signatures.size>1)throw Error('Correspondências ambíguas. Informe o ID externo.');
  const logo=v=>url(v)||(/^(?:teams_logos|competition_logos|channel_logos)\/[\p{L}\d_ .+%()\/-]+\.(?:svg|png|webp|jpg)$/iu.test(String(v||''))&&!String(v).includes('..')?'/'+String(v).split('/').map(encodeURIComponent).join('/'):'');
  const x=matches[0],previous=metadata(g),m={...previous,external_id:safe(x.sources?.[0]?.id||x.id,100),home_logo:logo(x.home_team?.logo)||previous.home_logo||'',away_logo:logo(x.away_team?.logo)||previous.away_logo||'',competition_logo:logo(x.competition?.logo)||previous.competition_logo||''};
- await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({external_id:m.external_id,home_logo:m.home_logo,away_logo:m.away_logo,competition_logo:m.competition_logo}),g.id).run();
+ await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({external_id:m.external_id,home_logo:m.home_logo,away_logo:m.away_logo,competition_logo:m.competition_logo,...(x.venue?.city?{location:{city:safe(x.venue.city),region:safe(x.venue.region)}}:{})}),g.id).run();
  return m;
 }
 
@@ -127,7 +128,7 @@ function externalMatch(x){
  const goal=v=>v===null||v===''?null:Number(v);
  const id=String(x.sources?.[0]?.id??x.id??'');
  const logo=v=>url(v)||(/^\/?(?:teams_logos|competition_logos)\/[\p{L}\d_ .+%()/-]+\.(?:svg|png|webp|jpg)$/iu.test(String(v||''))&&!String(v).includes('..')?'/'+String(v).replace(/^\//,''):'');
- return {external_id:id,home:safe(x.home_team?.name),away:safe(x.away_team?.name),competition:safe(x.competition?.name||x.championship?.name),phase:safe(x.competition?.phase||x.championship?.phase),date,time:local.includes('T')?local.slice(11,16):'',home_goals:goal(hg),away_goals:goal(ag),home_logo:logo(x.home_team?.logo),away_logo:logo(x.away_team?.logo),competition_logo:logo(x.competition?.logo)};
+ return {external_id:id,city:safe(x.venue?.city),region:safe(x.venue?.region),home:safe(x.home_team?.name),away:safe(x.away_team?.name),competition:safe(x.competition?.name||x.championship?.name),phase:safe(x.competition?.phase||x.championship?.phase),date,time:local.includes('T')?local.slice(11,16):'',home_goals:goal(hg),away_goals:goal(ag),home_logo:logo(x.home_team?.logo),away_logo:logo(x.away_team?.logo),competition_logo:logo(x.competition?.logo)};
 }
 async function externalRequest(id,p){
  const u=new URL(externalBase+(id?encodeURIComponent(id):''));
@@ -155,7 +156,7 @@ async function createGame(r,db){
   try{
    const d=await externalRequest(x.external_id),raw=Array.isArray(d.data)?d.data[0]:d.data;
    if(!raw)return err('Partida não encontrada na API.',404);
-   v=externalMatch(raw);m={external_id:String(x.external_id),home_logo:v.home_logo,away_logo:v.away_logo,competition_logo:v.competition_logo};
+   v=externalMatch(raw);m={external_id:String(x.external_id),home_logo:v.home_logo,away_logo:v.away_logo,competition_logo:v.competition_logo,location:{city:v.city,region:v.region}};
   }catch{return err('Não foi possível consultar a partida na API.',502);}
  }
  try{for(const [field,key] of Object.entries(logoFields)){if(Object.hasOwn(x,field)){const logo=customLogo(x[field]);if(logo)(m.custom_logos??={})[key]=logo;}}}catch(e){return err(e.message);}
@@ -167,6 +168,7 @@ async function createGame(r,db){
  if(duplicate||sameExternal)return json({error:'Partida já cadastrada. Abra o registro existente para adicionar fontes.',existing_id:(duplicate||sameExternal).id},409);
  const key=[date,norm(home),norm(away),norm(competition)].join('|');
  const id='game-'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key))),b=>b.toString(16).padStart(2,'0')).join('').slice(0,32);
+ for(const k of ['city','region'])if(safe(x[k]))(m.location_override??={})[k]=safe(x[k]);
  if(time)m.kickoff_excel=date+'T'+time+':00-03:00';
  if(price!==null)m.price_cents=price;
  const result=await db.prepare('INSERT OR IGNORE INTO owner_catalog_games(id,date,home,away,competition,phase,home_goals,away_goals,metadata) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,date,home,away,competition,phase,hg,ag,JSON.stringify(m)).run();
@@ -190,6 +192,8 @@ export async function catalogAdmin(r,env,path,method){
   if(Object.hasOwn(logoFields,k)){
    let logo;try{logo=customLogo(v);}catch(e){return err(e.message);}
    await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({custom_logos:{[logoFields[k]]:logo}}),f.g.id).run();
+  }else if(['city','region'].includes(k)){
+   await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({location_override:{[k]:safe(v)||null}}),f.g.id).run();
   }else if(k==='price_cents'){
    if(!validPrice(v))return err('Informe um valor em centavos maior que zero ou deixe vazio.');
    await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({price_cents:v}),f.g.id).run();
@@ -205,7 +209,7 @@ export async function catalogAdmin(r,env,path,method){
    }
    const patch={};
    if(val!==f.g[k]&&['date','home','away','competition','home_goals','away_goals'].includes(k)){
-    patch.external_id=null;patch.details=null;
+    patch.external_id=null;patch.details=null;patch.location=null;
     if(k==='date'){patch.kickoff_excel=null;patch.kickoff_api=null;}
     if(k==='home'){patch.home_logo=null;patch.custom_logos={home:null};}
     if(k==='away'){patch.away_logo=null;patch.custom_logos={away:null};}
@@ -218,7 +222,11 @@ export async function catalogAdmin(r,env,path,method){
  if(method==='PATCH'&&m[2]==='sources'){
   const x=await r.json(),old=f.ss.find(s=>s.id===x.id),k=x.field,v=x.value;
   if(!old)return err('Fonte inválida');
-  if(k==='station_logo_url'){
+  if(k==='public_id'){
+   if(!Number.isSafeInteger(v)||v<1||v>999999999)return err('Informe um ID inteiro entre 1 e 999999999.');
+   if(await db.prepare('SELECT id FROM owner_catalog_sources WHERE public_id=? AND id<>?').bind(v,old.id).first())return err('Este ID público já pertence a outra fonte.',409);
+   try{await db.prepare('UPDATE owner_catalog_sources SET public_id=? WHERE id=? AND game_id=?').bind(v,old.id,f.g.id).run();}catch(e){if(/UNIQUE constraint failed/i.test(String(e)))return err('Este ID público já pertence a outra fonte.',409);throw e;}
+  }else if(k==='station_logo_url'){
    let logo;try{logo=customLogo(v);}catch(e){return err(e.message);}
    await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_logo_overrides:{[old.id]:logo}}),f.g.id).run();
   }else if(k==='price_cents'){

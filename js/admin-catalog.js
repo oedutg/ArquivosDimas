@@ -30,7 +30,7 @@ const AdminCatalog=(()=>{
  }
  function sourceSummary(s,m){
   const p=amount(m.source_prices?.[s.id]),inherited=amount(m.price_cents);
-  return crest(s.station,stationLogo(s,m),'station')+'<span class="cat-source-title"><strong>'+esc(s.station||'Fonte sem emissora')+'</strong><span>'+esc([s.quality,s.audio,s.duration].filter(Boolean).join(' · ')||'Dados técnicos não informados')+'</span></span>'
+  return crest(s.station,stationLogo(s,m),'station')+'<span class="cat-source-title"><strong>'+esc(s.station||'Fonte sem emissora')+'</strong><span>'+esc([s.public_id!=null?'ID '+s.public_id:'',s.origin?Utils.sourceType({origem:s.origin}):'',s.quality,s.audio,s.duration].filter(Boolean).join(' · ')||'Dados técnicos não informados')+'</span></span>'
   +'<span class="cat-source-aside"><span class="cat-status '+(s.active?'cat-positive':'cat-muted')+'"><i></i>'+(s.active?'Disponível':'Indisponível')+'</span><span>'+esc(p||inherited||'Valor padrão')+'</span></span><span class="cat-expand" aria-hidden="true">⌄</span>';
  }
  const openSections=new Set();
@@ -62,6 +62,8 @@ const AdminCatalog=(()=>{
    for(const [key,label,type] of [['home','Mandante'],['away','Visitante'],['home_goals','Gols do mandante','number'],['away_goals','Gols do visitante','number'],['competition','Campeonato'],['phase','Fase / rodada'],['date','Data','date']]){
     field(g,label,game[key],type,v=>save('',{field:key,value:type==='number'?(v===''?null:Number(v)):v}),true);
    }
+   for(const [k,label] of [['city','Cidade'],['region','Estado / região']])field(g,label,meta.location_override?.[k]||meta.location?.[k]||meta.details?.venue?.[k]||'','text',v=>save('',{field:k,value:v}));
+   note(g,'Cidade e região podem ser corrigidas manualmente. Campo vazio restaura os dados da API, se existirem.');
    const lg=group('Logos da partida',box,'logos');
    for(const [key,label,kind] of logoFields)field(lg,label,meta.custom_logos?.[kind]||'','url',v=>save('',{field:key,value:v.trim()}));
    note(lg,'Use um link público HTTPS direto para a imagem. Campo vazio restaura a logo automática da partida.');
@@ -108,7 +110,7 @@ const AdminCatalog=(()=>{
   input.oninput=verify;add.onclick=()=>{if(checked&&checked===input.value.trim())saveImages([...images,checked]);};
  }
 
- const specs=[['station','Emissora / fonte'],['origin','Origem'],['commentary','Narração'],['quality','Qualidade'],['audio','Áudio'],['duration','Duração'],['file_size','Tamanho (bytes)','number'],['bitrate','Bitrate'],['notes','Observações'],['storage','Armazenamento (privado)'],['private_url','Link de download (privado)'],['active','Disponível no acervo','checkbox']];
+ const specs=[['station','Emissora / fonte'],['origin','Tipo de transmissão'],['commentary','Narração'],['quality','Qualidade'],['audio','Áudio'],['duration','Duração'],['file_size','Tamanho (bytes)','number'],['bitrate','Bitrate'],['notes','Observações'],['storage','Armazenamento (privado)'],['private_url','Link de download (privado)'],['active','Disponível no acervo','checkbox']];
  const decimal=n=>Number.isSafeInteger(n)?(n/100).toFixed(2).replace('.',','):'';
  function price(v){v=String(v).trim();if(!v)return null;if(!/^\d{1,7}([,.]\d{1,2})?$/.test(v))throw Error('Use um valor como 10,50.');const n=Math.round(Number(v.replace(',','.'))*100);if(n<1||n>100000000)throw Error('Informe um preço positivo até R$ 1.000.000,00.');return n;}
  function button(label,kind='btn-ghost'){const b=document.createElement('button');b.type='button';b.className='action-btn '+kind;b.textContent=label;return b;}
@@ -141,7 +143,8 @@ const AdminCatalog=(()=>{
  function form(s,meta,isNew=false){
   const c=isNew?card('Nova fonte',$('cat-sources')):group('', $('cat-sources'),'source:'+s.id,sourceSummary(s,meta));
   if(!isNew){
-   note(c,'ID da fonte: '+s.id);
+   field(c,'ID público',s.public_id,'number',v=>save('/sources',{id:s.id,field:'public_id',value:Number(v)}));
+   note(c,'ID independente da planilha, da data e da API. Não altera pedidos existentes.');
    for(const [k,label,type] of specs)field(c,label,s[k],type,v=>save('/sources',{id:s.id,field:k,value:type==='number'?(v===''?null:Number(v)):v}));
    field(c,'Logo da emissora (URL)',meta.source_logo_overrides?.[s.id]||'','url',v=>save('/sources',{id:s.id,field:'station_logo_url',value:v.trim()}));
    note(c,'Vazio: usa a logo automática da emissora.');
@@ -149,6 +152,7 @@ const AdminCatalog=(()=>{
    note(c,'Vazio: herda o preço do jogo ou o valor padrão.');return;
   }
   editing=c;
+  note(c,'O ID público será gerado automaticamente e poderá ser editado após salvar.');
   const f=document.createElement('form');c.append(f);
   for(const [k,label,type] of [...specs,['station_logo_url','Logo da emissora (URL)','url'],['price_cents','Preço da fonte (R$)','price']]){
    const l=document.createElement('label');l.className='cat-field';l.textContent=label;const i=inputFor(type,s[k]);i.name=k;i.required=k==='station';l.append(i);f.append(l);
@@ -189,6 +193,7 @@ const AdminCatalog=(()=>{
   if(selected)note(c,'Confira as informações. Os dados esportivos serão consultados novamente ao salvar.');
   const fields=[['home','Mandante','text',true],['away','Visitante','text',true],['competition','Campeonato','text',true],['phase','Fase / rodada','text',false],['date','Data','date',true],['time','Horário (Brasília)','time',false],['home_goals','Gols do mandante','number',false],['away_goals','Gols do visitante','number',false]];
   for(const [k,l,t,req] of fields)addField(f,k,l,t,selected?.[k]??'',req,!!selected);
+  addField(f,'city','Cidade','text',selected?.city||'');addField(f,'region','Estado / região','text',selected?.region||'');
   for(const [key,label] of logoFields)addField(f,key,label,'url','');
   addField(f,'price_cents','Preço individual (R$)','price','');
   note(f,'O jogo ficará no painel e aparecerá no catálogo público depois que você cadastrar uma fonte própria.');

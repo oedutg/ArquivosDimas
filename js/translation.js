@@ -52,6 +52,8 @@ const translations = {
         competition: 'Competição',
         phase: 'Fase',
         city: 'Cidade',
+        cityUnknown: 'Cidade não informada',
+        sourceType: 'Tipo de transmissão',
 
         'Público pagante': 'Público pagante',
         'Público total': 'Público total',
@@ -721,6 +723,8 @@ const translations = {
         competition: 'Competition',
         phase: 'Phase',
         city: 'City',
+        cityUnknown: 'City not specified',
+        sourceType: 'Broadcast type',
         division: 'Division',
         plot: 'Plot',
         carnavalesco: 'Carnavalesco',
