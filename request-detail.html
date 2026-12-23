@@ -485,7 +485,11 @@ function buildPaymentSection(o) {
 }
 
 function renderCpfStep() {
+    const value = _lastOrder?.valueEffective;
+    const amount = Number(value?.amount);
+    if (!value || !Number.isFinite(amount) || amount <= 0) return `<div class="rd-hint">Valor indisponível. Atualize o pedido antes de pagar.</div><a class="button button--block" href="my-requests.html">Cancelar</a>`;
     return `
+    ${kv(t('requestPaymentAmountLabel'), esc(fmtMoney(amount, value.currency || 'BRL')))}
     <div class="rd-cpf">
         <label class="rd-label" for="rd-cpf-input">${t('requestCPFPayer')}</label>
         <input id="rd-cpf-input" class="field field--comfortable field--on-surface" maxlength="14"
@@ -495,7 +499,8 @@ function renderCpfStep() {
         <div class="rd-hint">${t('requestFiscalRequirement')}</div>
         <div class="rd-err is-hidden" id="rd-cpf-err"></div>
     </div>
-    <button class="button button--solid button--block button--large" onclick="submitCpf()">${t('requestGenerateQr')}</button>`;
+    <button class="button button--solid button--block button--large" onclick="submitCpf()">Gerar PIX</button>
+    <a class="button button--block" href="my-requests.html">Cancelar</a>`;
 }
 
 function renderQrStep() {
@@ -544,7 +549,8 @@ function cpfValid(cpf) {
 async function submitCpf() {
     const input  = document.getElementById('rd-cpf-input');
     const errEl  = document.getElementById('rd-cpf-err');
-    const cpf    = input?.value || '';
+    if (!input || !errEl) return;
+    const cpf    = input.value || '';
 
     if (!cpfValid(cpf)) {
         errEl.textContent    = t('requestCPFError');
