@@ -40,9 +40,16 @@ async function changelog(db,p){
  const page=Math.max(1,Math.min(10000,Number(p.get('page'))||1)),size=Math.max(1,Math.min(50,Number(p.get('limit'))||10));
  const mode=['football','multisport','motorsport','carnaval'].includes(p.get('mode'))?p.get('mode'):'';
  const where=mode?'WHERE mode=?':'',args=mode?[mode]:[];
- const total=(await db.prepare('SELECT count(*) AS n FROM owner_catalog_changelog '+where).bind(...args).first()).n;
- const list=await rows(db,'SELECT created_at,mode,action,public_id,description FROM owner_catalog_changelog '+where+' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',[...args,size,(page-1)*size]);
- const data=list.map(r=>({timestamp:r.created_at,mode:r.mode,summary:{added:r.action==='added'?1:0,modified:r.action==='modified'?1:0,removed:r.action==='removed'?1:0},changes:[{id:r.public_id,action:r.action,description:r.description}]}));
+ const total=(await db.prepare('SELECT count(DISTINCT game_id) AS n FROM owner_catalog_changelog '+where).bind(...args).first()).n;
+ const games=await rows(db,'SELECT game_id FROM owner_catalog_changelog '+where+' GROUP BY game_id ORDER BY max(id) DESC LIMIT ? OFFSET ?',[...args,size,(page-1)*size]);
+ const data=[];
+ for(const g of games){
+  const events=await rows(db,'SELECT created_at,mode,action,public_id,description FROM owner_catalog_changelog WHERE game_id=? ORDER BY id DESC LIMIT 30',[g.game_id]);
+  const summary={added:0,modified:0,removed:0};
+  for(const r of events)if(Object.hasOwn(summary,r.action))summary[r.action]++;
+  const head=events[0]||{},title=String(head.description||'').split(' · ')[0];
+  data.push({timestamp:head.created_at,mode:head.mode,title,summary,changes:events.map(r=>({id:r.public_id,action:r.action,description:r.description,timestamp:r.created_at}))});
+ }
  return json({success:true,data,pagination:{current_page:page,total_pages:Math.max(1,Math.ceil(total/size)),items_per_page:size,total_items:total}});
 }
 async function saveGallery(r,db,g){

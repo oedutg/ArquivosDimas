@@ -340,6 +340,8 @@
     margin-bottom: 8px;
 }
 
+.cl-group-title { flex: 1 0 100%; font-weight: 600; }
+
 .cl-group-pills {
     display: flex;
     gap: var(--sp-2);

@@ -34,7 +34,6 @@ const HomeBrowse = (() => {
             if (!res.ok) return;
             const data = await res.json();
             fill('clubsList', 'team', data.teams);
-            fill('compList', 'competition', data.competitions, true);
             fill('commentList', 'commentary', data.commentary);
         } catch { /* mantém o conteúdo estático */ }
     }
