@@ -97,10 +97,8 @@ header {
     transition: transform 0.3s ease;
 }
 
-@media (prefers-color-scheme: light) {
-    .site-logo-img {
-        filter: invert(1);
-    }
+@media (prefers-color-scheme: dark) {
+    .site-logo-img { filter: invert(1) hue-rotate(180deg); }
 }
 
 /* #header reserva altura enquanto o componente carrega (evita salto de layout) */

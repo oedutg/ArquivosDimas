@@ -1,6 +1,6 @@
 /**
  * ============================================================
- *  REQUEST MODULE — Sports Archive
+ *  REQUEST MODULE — Arquivos Dimas
  *  Módulo de pedidos (carrinho → login → envio)
  *
  *  COMO REMOVER: apague request.js, request.css e as duas

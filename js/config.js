@@ -90,7 +90,7 @@ window._headerPromise = new Promise(resolve => {
         const container = document.getElementById('header');
 
         if (!isMobile) {
-            fetch('/components/footer.html')
+            fetch('/components/footer.html?v=3')
                 .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.text(); })
                 .then(html => {
                     const footer = document.getElementById('footer');
@@ -103,7 +103,7 @@ window._headerPromise = new Promise(resolve => {
         }
 
         try {
-            const res = await fetch('/components/header.html');
+            const res = await fetch('/components/header.html?v=3');
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             container.innerHTML = await res.text();
             CONFIG._setupHeader(container, isMobile);
@@ -111,7 +111,7 @@ window._headerPromise = new Promise(resolve => {
             // Falha no carregamento não pode travar a inicialização da página.
             console.error('Header não carregado:', err);
             container.innerHTML = `<div class="header"><div class="container"><div class="header-content">
-                <a class="logo-section" href="index.html"><h2 class="page-title">Sports Archive</h2></a></div></div></div>`;
+                <a class="logo-section" href="index.html"><h2 class="page-title">Arquivos Dimas</h2></a></div></div></div>`;
         } finally {
             AppNav.mount();
             LanguageManager.updateAllTexts(false);

@@ -59,12 +59,12 @@ function drawPage() {
 }
 
 function updateDocumentTitle(match, sport) {
-    if (EVENT_SPORTS.includes(sport)) { document.title = `${eventTitle(match, sport)} — Sports Archive`; return; }
+    if (EVENT_SPORTS.includes(sport)) { document.title = `${eventTitle(match, sport)} — Arquivos Dimas`; return; }
     const t = key => LanguageManager.t(key);
     const home = t(match.home_team?.name) || '', away = t(match.away_team?.name) || '';
     const { homeGoals, awayGoals } = Utils.parseWinner(match.score?.fullTime?.home, match.score?.fullTime?.away);
     const score = homeGoals !== null && awayGoals !== null ? ` ${homeGoals} × ${awayGoals} ` : ' × ';
-    document.title = `${home}${score}${away} — Sports Archive`;
+    document.title = `${home}${score}${away} — Arquivos Dimas`;
 }
 
 // ─── Botão de edição (admin) ─────────────────────

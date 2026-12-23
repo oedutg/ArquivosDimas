@@ -136,7 +136,7 @@ function updateWatchMetaTags(match) {
     const title = `${home} vs ${away} - ${comp}`;
     const desc  = `Assista ${home} ${match.score?.fullTime?.home ?? ''} x ${match.score?.fullTime?.away ?? ''} ${away} - ${comp}`;
 
-    document.title = title + ' — Sports Archive';
+    document.title = title + ' — Arquivos Dimas';
 
     const set = (id, val) => document.getElementById(id)?.setAttribute('content', val);
     set('og-title',            title);

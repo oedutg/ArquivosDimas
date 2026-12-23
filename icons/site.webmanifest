@@ -1,6 +1,6 @@
 {
-  "name": "Sports Archive - limaalef.com",
-  "short_name": "Sports Archive",
+  "name": "Arquivos Dimas",
+  "short_name": "Arquivos Dimas",
   "icons": [
     {
       "src": "/icons/web-app-manifest-192x192.png",
@@ -15,7 +15,7 @@
       "purpose": "maskable"
     }
   ],
-  "theme_color": "#131313",
-  "background_color": "#E8FF4A",
+  "theme_color": "#101c28",
+  "background_color": "#e8f4f3",
   "display": "standalone"
 }
