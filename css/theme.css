@@ -24,10 +24,10 @@
     --soft-line: color-mix(in srgb, var(--text-primary) 9%, transparent);
     --text-muted: color-mix(in srgb, var(--text-primary) 58%, var(--bg-primary));
 
-    --accent-color: #087c77;
-    --accent-color-rgb: 8, 124, 119;
-    --accent-hover: #086a65;
-    --bg-accent-color: #d2eeeb;
+    --accent-color: #0063bb;
+    --accent-color-rgb: 0, 99, 187;
+    --accent-hover: #0054a3;
+    --bg-accent-color: #d8edff;
     --text-accent-color: #ffffff;
 
     /* Cores de Status */
@@ -47,7 +47,7 @@
     --text-error: #991b1b;
 
     /* Cores dAs categorias */
-    --mode-football: #087c77;
+    --mode-football: #0063bb;
     --mode-multisport: #b77922;
     --mode-motor: #c44f55;
     --mode-carnaval: #8c5dad;
@@ -198,9 +198,9 @@
 /* TEMA: OUTROS FUTEBOL */
 body.theme-football {
     --bg-accent-color: color-mix(in srgb, var(--accent-color) 34%, var(--bg-primary));
-    --accent-color: rgb(8, 124, 119);
-    --accent-color-rgb: 8, 124, 119;
-    --accent-hover: rgb(8, 106, 101);
+    --accent-color: rgb(0, 99, 187);
+    --accent-color-rgb: 0, 99, 187;
+    --accent-hover: rgb(0, 84, 163);
     --text-accent-color: #ffffff;
 }
 
@@ -251,12 +251,12 @@ body.theme-carnaval {
         /* Interface */
         --border-color: #2b4350;
 
-        --accent-color: #4fdfce;
-        --accent-color-rgb: 79, 223, 206;
-        --accent-hover: #39c5b5;
-        --bg-accent-color: #183e42;
-        --text-accent-color: #102c31;
-        --mode-football: #4fdfce;
+        --accent-color: #39bfff;
+        --accent-color-rgb: 57, 191, 255;
+        --accent-hover: #1faaf4;
+        --bg-accent-color: #16354e;
+        --text-accent-color: #09243b;
+        --mode-football: #39bfff;
         --mode-multisport: #f0be70;
         --mode-motor: #f28d90;
         --mode-carnaval: #c39beb;
@@ -287,7 +287,7 @@ body.theme-carnaval {
 
 /* Cores de esportes no modo escuro: texto e ações com contraste. */
 @media (prefers-color-scheme: dark) {
-    body.theme-football { --accent-color: #4fdfce; --accent-color-rgb: 79, 223, 206; --accent-hover: #39c5b5; --text-accent-color: #102c31; }
+    body.theme-football { --accent-color: #39bfff; --accent-color-rgb: 57, 191, 255; --accent-hover: #1faaf4; --text-accent-color: #09243b; }
     body.theme-multisport { --accent-color: #f0be70; --accent-color-rgb: 240, 190, 112; --accent-hover: #e8aa53; --text-accent-color: #30200e; }
     body.theme-motor { --accent-color: #f28d90; --accent-color-rgb: 242, 141, 144; --accent-hover: #e97c80; --text-accent-color: #351c20; }
     body.theme-carnaval { --accent-color: #c39beb; --accent-color-rgb: 195, 155, 235; --accent-hover: #b48bdd; --text-accent-color: #241632; }
