@@ -118,11 +118,12 @@ async function listing(db,p,priv=false,history=false,sport='football',historyDay
  return {success:true,...stats,data:games.map(g=>priv?{...g,sources:group.get(g.id)||[]}:item(g,group.get(g.id)||[])),pagination:{current_page:page,total_pages:Math.max(1,Math.ceil(total/size)),items_per_page:size,total_items:total}};
 }
 async function get(db,id,priv=false){
- const g=await db.prepare('SELECT * FROM owner_catalog_games WHERE id=? OR id=(SELECT game_id FROM owner_catalog_sources WHERE id=? '+''+')').bind(id,id).first();
+ const numeric=/^\d+$/.test(String(id))?Number(id):null;
+ const g=await db.prepare('SELECT * FROM owner_catalog_games WHERE id=? OR id=(SELECT game_id FROM owner_catalog_sources WHERE id=? OR public_id=?)').bind(id,id,numeric).first();
  if(!g)return null;
  const ss=await sources(db,[g.id],priv);
  if(!priv&&!ss.length)return null;
- return {g,ss,selected:ss.find(x=>x.id===id)};
+ return {g,ss,selected:ss.find(x=>x.id===id||(numeric!==null&&Number(x.public_id)===numeric))};
 }
 export async function catalogPublic(r,env,path,method){
  if(!path.startsWith(base+'/'))return null;

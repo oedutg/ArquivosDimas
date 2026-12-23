@@ -60,6 +60,8 @@ const duplicate=await req('/admin/catalog','POST',newMatch,admin);assert.equal(d
 const draft=await req('/catalog/v2/matches/football/'+mid);assert.equal(draft.status,404);
 assert.equal((await req('/admin/catalog/'+mid+'/sources','POST',{station:'Own TV',active:true,private_url:'https://example.com/own'},admin)).status,200);
 const pub=await req('/catalog/v2/matches/football/'+mid);assert.equal(pub.status,200);assert.ok(!(await pub.text()).includes('https://example.com/own'));
+const ownPublic=sql.prepare('SELECT public_id FROM owner_catalog_sources WHERE game_id=?').get(mid).public_id;
+assert.equal((await req('/catalog/v2/matches/football/'+ownPublic)).status,200);
 const search=await req('/admin/catalog/search-external?team=Club+A&date=2026-02-03','GET',undefined,admin);assert.equal(search.status,200);const found=await search.json();assert.equal(found.data[0].external_id,'external-123');assert.equal(found.data[0].time,'19:30');assert.ok(!JSON.stringify(found).includes('DO-NOT-IMPORT'));
 const imported=await req('/admin/catalog','POST',{external_id:'external-123'},admin);assert.equal(imported.status,201,await imported.clone().text());const iid=(await imported.json()).id;
 assert.equal((await req('/admin/catalog','POST',{external_id:'external-123'},admin)).status,409);
