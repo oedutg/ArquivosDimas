@@ -493,7 +493,7 @@ async function syncMp(env,o,data){
   if(a.status==='cancelled')return false;
   if(a.status==='pending'&&!isApproved&&!revoked&&data.status!=='rejected')return false;
   if(isApproved){a.live=data.live_mode===true;a.status=a.live?'approved':'test_approved';a.paidAt=data.date_approved||new Date().toISOString();}
-  else if(revoked||data.status==='rejected'){a.status='cancelled';a.live=false;}
+  else if(revoked||data.status==='rejected'){a.status='cancelled';a.live=false;if(data.status==='cancelled')a.retryAt=Date.now()+300000;}
   else a.status='pending';
   delete a.pixQrBase64;delete a.pixCopyPaste;
   if(a.status==='pending'){a.pixQrBase64=p.pixQrBase64;a.pixCopyPaste=p.pixCopyPaste;}
@@ -582,11 +582,33 @@ function checkoutError(e){
 
 async function checkoutRoutes(r,env,path,method){
  const mpStatus=path.match(/^\/api\/owner\/payments\/([0-9]{1,40})\/status$/);
+ const mpCancel=path.match(/^\/api\/owner\/payments\/([0-9]{1,40})\/cancel$/);
  const isMp=path===PREFIX+'/payments/create',isPp=path===PREFIX+'/paypal/create',capture=path===PREFIX+'/paypal/capture';
- if(!mpStatus&&!isMp&&!isPp&&!capture)return null;
+ if(!mpCancel&&!mpStatus&&!isMp&&!isPp&&!capture)return null;
  if(method!==(mpStatus?'GET':'POST'))return error('Método inválido.',405);
  const s=await siteSession(r,env);if(!s)return error('Faça login para continuar.',401);
  try{
+  if(mpCancel){
+   const id=mpCancel[1],row=await paymentRowByProvider(env.DB,'mercadopago',id,s.sub);
+   if(!row)return error('Pagamento não encontrado.',404);
+   const o=JSON.parse(row.data),p=o.payment,path='/v1/payments/'+id;
+   if(p.status==='cancelled')return json({...statusResponse(o),retryAt:p.retryAt||0});
+   if(p.status!=='pending'||releasedOrder(o))return error('Pagamento não pode ser cancelado.',409);
+   let actual=await mpCall(env,path);
+   if(!mpMatches(o,p,actual)||String(actual.id)!==id)throw new Error('payment_mismatch');
+   if(['pending','in_process'].includes(actual.status)){
+    try{await mpCall(env,path,{method:'PUT',body:JSON.stringify({status:'cancelled'})});}catch(e){
+     actual=await mpCall(env,path);
+     if(actual.status!=='cancelled'&&actual.status!=='approved')throw e;
+    }
+    actual=await mpCall(env,path);
+   }
+   if(!mpMatches(o,p,actual)||String(actual.id)!==id)throw new Error('payment_mismatch');
+   if(actual.status==='approved'){await syncMp(env,o,actual);return error('Pagamento já aprovado.',409);}
+   if(actual.status!=='cancelled')return error('Cancelamento ainda não confirmado.',409);
+   const next=await syncMp(env,o,actual);
+   return json({...statusResponse(next),retryAt:next.payment.retryAt||0});
+  }
   const input=mpStatus?{}:await body(r);
   if(capture||mpStatus){
    const id=mpStatus?mpStatus[1]:input.token,provider=mpStatus?'mercadopago':'paypal';
@@ -605,6 +627,7 @@ async function checkoutRoutes(r,env,path,method){
   const quote=isMp?prices.mp:prices.paypal;
   if(isMp?!config.mp:!config.paypal||(config.mode==='sandbox'&&!(s.user.provider==='google'&&allow(env).includes(s.user.email.toLowerCase()))))return error('Pagamento não configurado para este pedido.',503);
   if(!Number.isFinite(quote.amount)||quote.amount<=0||quote.amount>1000000||(isPp&&!supportedCurrencies.includes(quote.currency)))return error('Valor ou moeda inválido.',400);
+  if(isMp&&o.payment?.status==='cancelled'&&Number(o.payment.retryAt)>Date.now())return json({error:'Aguarde antes de gerar outro PIX.',retryAt:o.payment.retryAt},429);
   const existingAttempt=o.payment?.status==='creating';
   const p=await reservePayment(env,r,o,row,provider,config,quote);
   if(p.status==='test_approved')return error('Teste concluído. Nenhum download foi liberado.',409);
