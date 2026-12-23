@@ -17,6 +17,34 @@ function metadata(g){try{return JSON.parse(g.metadata)||{};}catch{return {};}}
 // Only direct HTTPS image links are accepted; the Worker never fetches them.
 const directImage=v=>typeof v==='string'&&v.length<=1024&&/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)(?:\?[A-Za-z0-9._~%()+&=,;:@\/-]*)?$/i.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
 const galleryUrls=g=>{const a=metadata(g).gallery_urls;return Array.isArray(a)?[...new Set(a.filter(directImage))].slice(0,6):[];};
+const saoPauloDate=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date());
+const modeOf=s=>s==='motor'?'motorsport':s==='multisport'||s==='carnaval'?s:'football';
+function gameLabel(g){
+ if(g.sport==='motor'||g.sport==='multisport')return [g.phase||g.home,g.competition].filter(Boolean).join(' — ');
+ const scored=g.home_goals!=null&&g.away_goals!=null,mid=scored?` ${g.home_goals} x ${g.away_goals} `:' x ';
+ return `${g.home||''}${g.away?mid+g.away:''}${g.competition?' — '+g.competition:''}`.trim().slice(0,300);
+}
+async function ensureChangelog(db){
+ await db.prepare('CREATE TABLE IF NOT EXISTS owner_catalog_changelog (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, mode TEXT NOT NULL, action TEXT NOT NULL, game_id TEXT NOT NULL, public_id INTEGER, description TEXT NOT NULL)').run();
+ await db.prepare('CREATE INDEX IF NOT EXISTS owner_catalog_changelog_created ON owner_catalog_changelog(created_at DESC, id DESC)').run();
+}
+async function logChange(db,g,action,extra=''){
+ if(!g?.id)return;
+ await ensureChangelog(db);
+ const pub=await db.prepare('SELECT public_id FROM owner_catalog_sources WHERE game_id=? AND public_id IS NOT NULL ORDER BY id LIMIT 1').bind(g.id).first();
+ const description=(gameLabel(g)+(extra?` · ${safe(extra,80)}`:''))||g.id;
+ await db.prepare('INSERT INTO owner_catalog_changelog(created_at,mode,action,game_id,public_id,description) VALUES(?,?,?,?,?,?)').bind(new Date().toISOString(),modeOf(g.sport),action,g.id,pub?.public_id??null,description).run();
+}
+async function changelog(db,p){
+ await ensureChangelog(db);
+ const page=Math.max(1,Math.min(10000,Number(p.get('page'))||1)),size=Math.max(1,Math.min(50,Number(p.get('limit'))||10));
+ const mode=['football','multisport','motorsport','carnaval'].includes(p.get('mode'))?p.get('mode'):'';
+ const where=mode?'WHERE mode=?':'',args=mode?[mode]:[];
+ const total=(await db.prepare('SELECT count(*) AS n FROM owner_catalog_changelog '+where).bind(...args).first()).n;
+ const list=await rows(db,'SELECT created_at,mode,action,public_id,description FROM owner_catalog_changelog '+where+' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',[...args,size,(page-1)*size]);
+ const data=list.map(r=>({timestamp:r.created_at,mode:r.mode,summary:{added:r.action==='added'?1:0,modified:r.action==='modified'?1:0,removed:r.action==='removed'?1:0},changes:[{id:r.public_id,action:r.action,description:r.description}]}));
+ return json({success:true,data,pagination:{current_page:page,total_pages:Math.max(1,Math.ceil(total/size)),items_per_page:size,total_items:total}});
+}
 async function saveGallery(r,db,g){
  let x;try{x=await r.json();}catch{return err('Dados inválidos.');}
  const images=x?.images,expected=x?.expected;
@@ -25,6 +53,7 @@ async function saveGallery(r,db,g){
  if(!Array.isArray(expected)||JSON.stringify(expected)!==JSON.stringify(current))return err('A galeria mudou. Recarregue e tente novamente.',409);
  const result=await db.prepare("UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=? AND coalesce(json_extract(metadata,'$.gallery_urls'),'[]')=?").bind(JSON.stringify({gallery_urls:images}),g.id,JSON.stringify(current)).run();
  if(!result.meta.changes)return err('A galeria mudou. Recarregue e tente novamente.',409);
+ await logChange(db,g,'modified');
  return json({ok:true,images});
 }
 const localTeams=Object.fromEntries(['brasil','argentina','espanha','atletico-mg','athletico','bahia','botafogo','chapecoense','corinthians','coritiba','cruzeiro','flamengo','fluminense','gremio','internacional','mirassol','palmeiras','red_bull_bragantino','remo','santos','são_paulo','vasco','vitoria'].map(n=>[norm(n),'/teams_logos/'+encodeURIComponent(n)+'.svg']));
@@ -57,7 +86,7 @@ async function sources(db,ids,priv=false){
  if(!ids.length)return [];
  return rows(db,'SELECT '+(priv?'*':publicCols)+' FROM owner_catalog_sources WHERE game_id IN ('+ids.map(()=>'?').join(',')+')'+' ORDER BY id',ids);
 }
-async function listing(db,p,priv=false,history=false,sport='football'){
+async function listing(db,p,priv=false,history=false,sport='football',historyDay=''){
  const page=Math.max(1,Math.min(10000,Number(p.get('page'))||1)),size=Math.max(1,Math.min(100,Number(p.get('max_items')||p.get('limit'))||52));
  let where=[priv?'1=1':'EXISTS (SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id)'],a=[];
  const chosen=priv?(p.get('sport')||'all'):sport;if(chosen!=='all'){if(!archiveSports.includes(chosen))return {success:true,data:[],total_files:0,total_size:0,total_duration:0,pagination:{current_page:1,total_pages:1,items_per_page:size,total_items:0}};where.push('g.sport=?');a.push(chosen);}
@@ -66,7 +95,7 @@ async function listing(db,p,priv=false,history=false,sport='football'){
  if(p.get('team')){where.push('(g.home=? COLLATE NOCASE OR g.away=? COLLATE NOCASE)');a.push(p.get('team'),p.get('team'));}
  if(p.get('competition')||p.get('championship')){where.push('g.competition=? COLLATE NOCASE');a.push(p.get('competition')||p.get('championship'));}
  if(p.get('commentary')){where.push('EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND s.commentary LIKE ?)');a.push('%'+p.get('commentary')+'%');}
- if(history){where.push("substr(g.date,6)=?");a.push(new Date().toISOString().slice(5,10));}
+ if(history){where.push("substr(g.date,6)=?");a.push((historyDay||saoPauloDate()).slice(5));}
  const clause=where.join(' AND '), total=(await db.prepare('SELECT count(*) AS n FROM owner_catalog_games g WHERE '+clause).bind(...a).first()).n;
  const stats=await db.prepare("SELECT count(*) AS total_files,coalesce(sum(s.file_size),0) AS total_size,coalesce(sum(CASE WHEN s.duration GLOB '*:*:??' THEN cast(substr(s.duration,1,instr(s.duration,':')-1) AS INTEGER)*3600+cast(substr(s.duration,-5,2) AS INTEGER)*60+cast(substr(s.duration,-2) AS INTEGER) ELSE 0 END),0) AS total_duration FROM owner_catalog_sources s JOIN owner_catalog_games g ON g.id=s.game_id WHERE "+clause).bind(...a).first();
  const games=await rows(db,'SELECT g.id,g.sport,g.date,g.home,g.away,g.competition,g.phase,g.home_goals,g.away_goals,json_remove(g.metadata,\'$.details\') AS metadata FROM owner_catalog_games g WHERE '+clause+' ORDER BY date DESC,id LIMIT ? OFFSET ?', [...a,size,(page-1)*size]);
@@ -85,14 +114,15 @@ export async function catalogPublic(r,env,path,method){
  if(!path.startsWith(base+'/'))return null;
  if(method!=='GET')return err('Método não permitido',405);
  const sub=path.slice(base.length),p=new URL(r.url).searchParams,db=env.DB;
- if(sub==='/changelog')return json({success:true,data:[],pagination:{total_items:0,total_pages:1,current_page:1}});
+ if(sub==='/changelog')return changelog(db,p);
  if(sub.startsWith('/directory/')){
   const kind=sub.split('/').pop(), queries={teams:"SELECT name,count(*) matches,max(image) image FROM (SELECT home name,coalesce(json_extract(metadata,'$.custom_logos.home'),json_extract(metadata,'$.home_logo')) image FROM owner_catalog_games g WHERE sport='football' UNION ALL SELECT away name,coalesce(json_extract(metadata,'$.custom_logos.away'),json_extract(metadata,'$.away_logo')) image FROM owner_catalog_games g WHERE sport='football') GROUP BY name",competitions:"SELECT competition name,sport,count(*) matches,max(coalesce(json_extract(metadata,'$.custom_logos.competition'),json_extract(metadata,'$.competition_logo'))) image FROM owner_catalog_games g GROUP BY competition,sport",commentary:"SELECT commentary name,count(DISTINCT game_id) matches FROM owner_catalog_sources GROUP BY commentary"};
   if(!queries[kind])return err('Não encontrado',404);
   return json({items:(await rows(db,queries[kind])).filter(x=>x.name).map(x=>({...x,sport:x.sport||'football'}))});
  }
  if(sub==='/archive/matches'){
-  if(p.get('today_in_history'))return json({...await listing(db,p,false,true),filters:{search:new Date().toISOString().slice(0,10)}});
+  const day=saoPauloDate();
+  if(p.get('today_in_history'))return json({...await listing(db,p,false,true,'football',day),filters:{search:day}});
   return json({success:true,data:{}});
  }
  const m=sub.match(/^\/v2\/(?:matches\/(football|all|multisport|carnaval)|(?:motorsport))\/?(?:([a-zA-Z0-9-]+)(\/detail)?)?\/?$/);
@@ -204,6 +234,7 @@ async function createGame(r,db){
  if(price!==null)m.price_cents=price;
  const result=await db.prepare('INSERT OR IGNORE INTO owner_catalog_games(id,date,home,away,competition,phase,home_goals,away_goals,metadata,sport) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,date,home,away,competition,phase,hg,ag,JSON.stringify(m),sport).run();
  if(!result.meta.changes)return json({error:'Partida já cadastrada.',existing_id:id},409);
+ await logChange(db,{id,sport,home,away,competition,phase,home_goals:hg,away_goals:ag},'added');
  return json({ok:true,id},201);
 }
 
@@ -257,6 +288,10 @@ export async function catalogAdmin(r,env,path,method){
    if(k==='phase'&&f.g.sport==='motor')await db.prepare('UPDATE owner_catalog_games SET phase=?,home=?,metadata=json_patch(metadata,?) WHERE id=?').bind(val,val,JSON.stringify(patch),f.g.id).run();
    else await db.prepare('UPDATE owner_catalog_games SET '+k+'=?,metadata=json_patch(metadata,?) WHERE id=?').bind(val,JSON.stringify(patch),f.g.id).run();
   }
+  const logged={...f.g};
+  if(['home','away','competition','phase','date','home_goals','away_goals'].includes(k))logged[k]=k==='date'||k.endsWith('_goals')?v:safe(v);
+  if(k==='phase'&&f.g.sport==='motor')logged.home=logged.phase;
+  await logChange(db,logged,'modified');
   return json({ok:true});
  }
  if(method==='PATCH'&&m[2]==='sources'){
@@ -282,9 +317,10 @@ export async function catalogAdmin(r,env,path,method){
    const update=db.prepare('UPDATE owner_catalog_sources SET '+k+'=? WHERE id=? AND game_id=?').bind(val,old.id,f.g.id);
    if(k==='station'&&norm(old.station)!==norm(val))await db.batch([update,db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_logo_overrides:{[old.id]:null}}),f.g.id)]);else await update.run();
   }
+  await logChange(db,f.g,'modified');
   return json({ok:true});
  }
- if(method==='POST'&&m[2]==='enrich'){if(f.g.sport!=='football')return err('A associação externa está disponível somente para futebol.');try{const x=await r.json();return json({metadata:await enrich(db,f.g,safe(x.external_id,100))});}catch(e){return err(e.message,422);}}
+ if(method==='POST'&&m[2]==='enrich'){if(f.g.sport!=='football')return err('A associação externa está disponível somente para futebol.');try{const x=await r.json();const metadata=await enrich(db,f.g,safe(x.external_id,100));await logChange(db,f.g,'modified');return json({metadata});}catch(e){return err(e.message,422);}}
  if(method==='POST'&&m[2]==='sources'){
   const x=await r.json(),old=f.ss.find(s=>s.id===x.id);
   if(x.id&&!old)return err('Fonte inválida');
@@ -300,9 +336,11 @@ export async function catalogAdmin(r,env,path,method){
   if(stationLogoValue!==undefined||(old&&norm(old.station)!==norm(x.station)))statements.push(db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_logo_overrides:{[id]:stationLogoValue??null}}),f.g.id));
   if('price_cents' in x)statements.push(db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_prices:{[id]:x.price_cents}}),f.g.id));
   await db.batch(statements);
+  await logChange(db,f.g,old?'modified':'added',safe(x.station));
   return json({ok:true,id});
  }
  if(method==='DELETE'&&!m[2]){
+  await logChange(db,f.g,'removed');
   await db.batch([db.prepare('DELETE FROM owner_catalog_sources WHERE game_id=?').bind(f.g.id),db.prepare('DELETE FROM owner_catalog_games WHERE id=?').bind(f.g.id)]);
   return json({ok:true});
  }

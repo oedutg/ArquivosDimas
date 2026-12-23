@@ -54,6 +54,8 @@ const newMatch={home:'Manual A',away:'Manual B',competition:'Test Cup',date:'202
 assert.equal((await req('/admin/catalog','POST',newMatch,a)).status,401);
 assert.equal((await req('/admin/catalog','POST',{...newMatch,date:'2026-02-30'},admin)).status,400);
 const made=await req('/admin/catalog','POST',newMatch,admin);assert.equal(made.status,201,await made.clone().text());const mid=(await made.json()).id;
+const added=await req('/catalog/changelog?page=1&limit=5');assert.equal(added.status,200);
+const addedBody=await added.json();assert.equal(addedBody.data[0].mode,'football');assert.equal(addedBody.data[0].summary.added,1);assert.match(addedBody.data[0].changes[0].description,/Manual A 0 x 1 Manual B/);
 const duplicate=await req('/admin/catalog','POST',newMatch,admin);assert.equal(duplicate.status,409);assert.equal((await duplicate.json()).existing_id,mid);
 const draft=await req('/catalog/v2/matches/football/'+mid);assert.equal(draft.status,404);
 assert.equal((await req('/admin/catalog/'+mid+'/sources','POST',{station:'Own TV',active:true,private_url:'https://example.com/own'},admin)).status,200);
@@ -70,6 +72,8 @@ assert.equal((await req('/admin/catalog/'+gid+'/sources','POST',{station:'Band',
 const shown=await req('/catalog/v2/motorsport/'+gid);assert.equal(shown.status,200);const body=await shown.json();
 assert.equal(body.data.archive_event,undefined);assert.equal(body.data.competition.phase,'GP do Brasil');assert.equal(body.data.events.length,2);assert.equal(body.data.events[0].event_type,'Classificatória');assert.equal(body.data.events[0].station.name,'Band');assert.equal(body.data.events[0].technical_details.video_quality,'1080p');assert.equal(body.data.events[1].station.commentary,'Ao vivo');
 assert.equal((await req('/admin/catalog/'+gid,'DELETE',undefined,admin)).status,200);
+const removed=await req('/catalog/changelog?page=1&limit=5').then(r=>r.json());
+assert.equal(removed.data[0].mode,'motorsport');assert.equal(removed.data[0].summary.removed,1);assert.match(removed.data[0].changes[0].description,/GP do Brasil/);
 sql.prepare('DELETE FROM owner_catalog_games WHERE id=?').run(gid);
 
 assert.equal((await req('/admin/payment-settings','GET',undefined,a)).status,401);

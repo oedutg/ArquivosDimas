@@ -142,7 +142,7 @@ const TodayInHistory = {
         const pagination = document.getElementById('tihPagination');
 
         if (this.items.length === 0) {
-            container.innerHTML = `<div class="status-message">${LanguageManager.t('noChanges')}</div>`;
+            container.innerHTML = `<div class="status-message">${LanguageManager.t('noToday')}</div>`;
             pagination.style.display = 'none';
             return;
         }
