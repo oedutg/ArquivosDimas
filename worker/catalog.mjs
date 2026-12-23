@@ -13,13 +13,13 @@ const sourcePrice=(m,id)=>priceOf(m.source_prices?.[id])??priceOf(m.price_cents)
 const score=g=>({fullTime:{home:g.home_goals,away:g.away_goals}});
 function metadata(g){try{return JSON.parse(g.metadata)||{};}catch{return {};}}
 
-// Only direct HTTPS ImgBB image links are accepted; the Worker never fetches them.
-const directImage=v=>typeof v==='string'&&v.length<=1024&&/^https:\/\/i\.ibb\.co\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)$/i.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
+// Only direct HTTPS image links are accepted; the Worker never fetches them.
+const directImage=v=>typeof v==='string'&&v.length<=1024&&/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)(?:\?[A-Za-z0-9._~%()+&=,;:@\/-]*)?$/i.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
 const galleryUrls=g=>{const a=metadata(g).gallery_urls;return Array.isArray(a)?[...new Set(a.filter(directImage))].slice(0,6):[];};
 async function saveGallery(r,db,g){
  let x;try{x=await r.json();}catch{return err('Dados inválidos.');}
  const images=x?.images,expected=x?.expected;
- if(!Array.isArray(images)||images.length>6||!images.every(directImage)||new Set(images).size!==images.length)return err('Informe até 6 links diretos HTTPS do ImgBB, sem duplicatas.');
+ if(!Array.isArray(images)||images.length>6||!images.every(directImage)||new Set(images).size!==images.length)return err('Informe até 6 links diretos HTTPS de imagens, sem duplicatas.');
  const current=galleryUrls(g);
  if(!Array.isArray(expected)||JSON.stringify(expected)!==JSON.stringify(current))return err('A galeria mudou. Recarregue e tente novamente.',409);
  const result=await db.prepare("UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=? AND coalesce(json_extract(metadata,'$.gallery_urls'),'[]')=?").bind(JSON.stringify({gallery_urls:images}),g.id,JSON.stringify(current)).run();

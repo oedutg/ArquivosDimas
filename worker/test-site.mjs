@@ -183,14 +183,14 @@ assert.equal((await (await req('/orders/'+liveId,'GET',undefined,b)).json()).acc
 assert.equal((await req('/download/owner/'+liveId+'/0','GET',undefined,b)).status,302);
 // Individual Pix prices are validated, resolved in the Worker and snapshotted in the order.
 
-const gal='/admin/catalog/game/images', image1='https://i.ibb.co/test/one.jpg',image2='https://i.ibb.co/test/two.webp';
+const gal='/admin/catalog/game/images', image1='https://i.ibb.co/test/one.jpg',image2='https://example-upload.app/f66215b73355410485c6.jpeg?size=large&v=1';
 const putGallery=(images,expected=[],session=admin)=>req(gal,'PUT',{images,expected},session);
 const publicGame=()=>req('/catalog/v2/matches/football/123/detail').then(r=>r.json()).then(d=>d.data);
 sql.prepare("UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id='game'").run(JSON.stringify({details:{image:['original.jpg']}}));
 assert.deepEqual((await publicGame()).image,['original.jpg']);
 assert.equal((await putGallery([image1],[],a)).status,401);
 assert.equal((await req(gal,'PUT',{images:[image1],expected:[]},admin,'https://other.example')).status,403);
-for(const invalid of ['https://ibb.co/abc','http://i.ibb.co/test/a.jpg','https://i.ibb.co.evil.example/a.jpg','https://i.ibb.co/test/a.jpg?evil=1','https://i.ibb.co/test/a.svg','https://i.ibb.co/test/a.jpg" onerror="alert(1)','https://i.ibb.co/../a.jpg','javascript:alert(1)'])assert.equal((await putGallery([invalid])).status,400);
+for(const invalid of ['https://ibb.co/abc','http://i.ibb.co/test/a.jpg','https://user:pass@i.ibb.co/a.jpg','https://127.0.0.1/a.jpg','https://i.ibb.co:8080/a.jpg','https://i.ibb.co/a.jpg?x="bad','https://i.ibb.co/test/a.svg','https://i.ibb.co/test/a.jpg" onerror="alert(1)','https://i.ibb.co/../a.jpg','javascript:alert(1)'])assert.equal((await putGallery([invalid])).status,400);
 assert.equal((await putGallery([image1,image1])).status,400);
 assert.equal((await putGallery(Array.from({length:7},(_,i)=>'https://i.ibb.co/test/'+i+'.jpg'))).status,400);
 assert.equal((await putGallery([image1,image2])).status,200);

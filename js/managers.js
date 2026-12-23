@@ -978,13 +978,13 @@ const ImageCarousel = {
         if (images.length === 0) return '';
 
         if (images.length === 1) {
-            return `<img src="${images[0]}" alt="Imagem" class="modal-image" onerror="this.onerror=null; this.remove();">`;
+            return `<img src="${Utils.escapeHtml(images[0])}" alt="Imagem" referrerpolicy="no-referrer" class="modal-image" onerror="this.onerror=null; this.remove();">`;
         }
 
         const carouselId = id || `carousel-${Date.now()}`;
         return `
             <div class="modal-image-carousel" id="${carouselId}" data-index="0" data-total="${images.length}">
-                <img src="${images[0]}" alt="Imagem 1 de ${images.length}" class="modal-image carousel-img" onerror="this.style.opacity='0'">
+                <img src="${Utils.escapeHtml(images[0])}" alt="Imagem 1 de ${images.length}" referrerpolicy="no-referrer" class="modal-image carousel-img" onerror="this.style.opacity='0'">
                 <button class="carousel-btn carousel-btn-prev" onclick="ImageCarousel.prev('${carouselId}')">&#8249;</button>
                 <button class="carousel-btn carousel-btn-next" onclick="ImageCarousel.next('${carouselId}')">&#8250;</button>
                 <div class="carousel-counter"><span class="carousel-current">1</span> / ${images.length}</div>

@@ -76,11 +76,11 @@ const AdminCatalog=(()=>{
  }
 
 
- const directImg=v=>typeof v==='string'&&v.length<=1024&&/^https:\/\/i\.ibb\.co\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)$/i.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
+ const directImg=v=>typeof v==='string'&&v.length<=1024&&/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/(?:[A-Za-z0-9._~%()+-]+\/)*[A-Za-z0-9._~%()+-]+\.(?:jpe?g|png|webp|gif|avif)(?:\?[A-Za-z0-9._~%()+&=,;:@\/-]*)?$/i.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
  function galleryEditor(box,images,id){
   images=images.filter(directImg);
   const c=group('Imagens da partida',box,'gallery','<strong>Imagens da partida</strong><span class="cat-group-value">'+images.length+' de 6</span><span class="cat-expand" aria-hidden="true">⌄</span>');
-  note(c,'Adicione links diretos do ImgBB (i.ibb.co). A primeira imagem é a capa.');
+  note(c,'Adicione links diretos de imagens. A primeira imagem é a capa.');
   const feedback=document.createElement('p');feedback.className='cat-note';feedback.setAttribute('role','status');c.append(feedback);
   const path='/'+encodeURIComponent(id)+'/images';
   const saveImages=async order=>{if(editing){message('Salve ou cancele a edição atual.');return;}editing=c;c.querySelectorAll('button,input').forEach(x=>x.disabled=true);try{await api(path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({images:order,expected:images})});if(c.isConnected&&game?.id===id){await open(id);message('Imagens atualizadas.');}}catch(e){if(c.isConnected&&game?.id===id){await open(id);message(e.message);}}finally{if(editing===c)editing=null;}};
@@ -96,11 +96,11 @@ const AdminCatalog=(()=>{
    actions.append(cover,up,down,del);row.append(actions);list.append(row);
   });
   if(images.length>=6)return;
-  const input=document.createElement('input');input.type='url';input.placeholder='https://i.ibb.co/…/imagem.jpg';input.autocomplete='off';input.maxLength=1024;input.setAttribute('aria-label','URL direta da imagem ImgBB');c.append(input);
+  const input=document.createElement('input');input.type='url';input.placeholder='https://exemplo.com/imagem.jpg';input.autocomplete='off';input.maxLength=1024;input.setAttribute('aria-label','URL direta da imagem');c.append(input);
   const preview=document.createElement('img');preview.className='cat-image-preview';preview.alt='Pré-visualização';preview.referrerPolicy='no-referrer';preview.hidden=true;c.append(preview);
   const add=button('Adicionar imagem','btn-primary');add.disabled=true;c.append(add);
   let timer,checked='';
-  const verify=()=>{clearTimeout(timer);checked='';add.disabled=true;preview.hidden=true;preview.onload=preview.onerror=null;preview.removeAttribute('src');const url=input.value.trim();feedback.textContent='';if(!url)return;if(!directImg(url)){feedback.textContent='Cole o link direto HTTPS de i.ibb.co, terminado em JPG, PNG, WebP, GIF ou AVIF.';return;}if(images.includes(url)){feedback.textContent='Esta imagem já está no carrossel.';return;}feedback.textContent='Verificando imagem…';timer=setTimeout(()=>{if(!c.isConnected||input.value.trim()!==url)return;preview.onload=()=>{if(input.value.trim()!==url)return;checked=url;preview.hidden=false;feedback.textContent='Imagem pronta para adicionar.';add.disabled=false;};preview.onerror=()=>{if(input.value.trim()!==url)return;feedback.textContent='Não foi possível carregar a imagem. Verifique o link direto.';};preview.src=url;},350);};
+  const verify=()=>{clearTimeout(timer);checked='';add.disabled=true;preview.hidden=true;preview.onload=preview.onerror=null;preview.removeAttribute('src');const url=input.value.trim();feedback.textContent='';if(!url)return;if(!directImg(url)){feedback.textContent='Cole um link direto HTTPS de imagem (JPG, PNG, WebP, GIF ou AVIF).';return;}if(images.includes(url)){feedback.textContent='Esta imagem já está no carrossel.';return;}feedback.textContent='Verificando imagem…';timer=setTimeout(()=>{if(!c.isConnected||input.value.trim()!==url)return;preview.onload=()=>{if(input.value.trim()!==url)return;checked=url;preview.hidden=false;feedback.textContent='Imagem pronta para adicionar.';add.disabled=false;};preview.onerror=()=>{if(input.value.trim()!==url)return;feedback.textContent='Não foi possível carregar a imagem. Verifique o link direto.';};preview.src=url;},350);};
   input.oninput=verify;add.onclick=()=>{if(checked&&checked===input.value.trim())saveImages([...images,checked]);};
  }
 
