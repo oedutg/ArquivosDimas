@@ -62,7 +62,7 @@ const CardAdapters = {
             if (sources && sources.length > 1) {
                 SourcePicker.open(item);
             } else {
-                const id = (sources && sources.length === 1 && sources[0].id != null) ? sources[0].id : item.id;
+                const id = (sources && sources.length === 1 && (sources[0].public_id != null || sources[0].id != null)) ? (sources[0].public_id ?? sources[0].id) : item.id;
                 MatchModal.fetchAndShow(id, sport);
             }
         };
@@ -372,8 +372,8 @@ const SourcePicker = {
                 <ul class="source-picker-list" id="sourcePickerList">
                     ${sources.map(src => {
                         const name = src.station?.name || `#${src.id}`;
-                        const meta = [src.public_id!=null?'ID '+src.public_id:'', Utils.sourceType(src.station), src.video_quality, src.audio_format, src.station?.commentary,src.available === false ? 'Indisponível' : ''].filter(v => !Utils.isBlank(v)).map(esc).join(' · ');
-                        return `<li><button type="button" class="source-picker-item" data-source-id="${esc(src.id)}">
+                        const br = (src.video_bitrate != null && !Utils.isBlank(src.video_bitrate)) ? (/mbps/i.test(String(src.video_bitrate)) ? String(src.video_bitrate) : src.video_bitrate + ' Mbps') : ''; const meta = [src.public_id!=null?'ID '+src.public_id:'', Utils.sourceType(src.station), src.video_quality, src.audio_format, br, src.station?.commentary, src.available === false ? 'Indisponível' : ''].filter(v => !Utils.isBlank(v)).map(esc).join(' · ');
+                        return `<li><button type="button" class="source-picker-item" data-source-id="${esc(src.public_id ?? src.id)}">
                             <span class="source-picker-logo">${src.station?.logo
                                 ? `<img src="${esc(src.station.logo)}" alt="" class="broadcaster-logo no-filter" onerror="this.style.display='none'">`
                                 : `<span class="source-picker-initials" aria-hidden="true">${esc(name.slice(0, 2).toUpperCase())}</span>`}</span>
