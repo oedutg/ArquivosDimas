@@ -425,7 +425,7 @@ const ModalAdapters = {
     archiveEvent(item,sport){
         const esc=Utils.escapeHtml,t=k=>LanguageManager.t(k);
         const rows=[{label:'date',value:esc(Utils.formatMatchDate(item.utcDate))},{label:'city',value:esc(Utils.matchLocation(item)||t('cityUnknown'))}];
-        return {sport,title:{competition:esc(item.competition?.name||''),phase:esc(item.competition?.phase||'')},header:{type:'period',text:esc(item.event_name),detailHref:'match.html?id='+encodeURIComponent(item.id)+'&sport='+encodeURIComponent(sport)},body:{type:'sections',imageItem:item,sections:[{title:t('matchInfo'),html:Elements.setDetailList(rows)},{title:t('tvInfo'),html:Elements.renderTvInfo(item,false,false)},{title:t('technicalInfo'),html:Elements.renderTechInfo(item),after:Elements.storageMethod(item.technical_details)}],notes:esc(item.additional_info||'')}};
+        return {sport,title:{competition:esc(item.competition?.name||''),phase:esc(item.competition?.phase||'')},header:{type:'period',text:esc(item.event_name),detailHref:'match.html?id='+encodeURIComponent(item.public_id ?? item.sources?.[0]?.public_id ?? item.id)+'&sport='+encodeURIComponent(sport)},body:{type:'sections',imageItem:item,sections:[{title:t('matchInfo'),html:Elements.setDetailList(rows)},{title:t('tvInfo'),html:Elements.renderTvInfo(item,false,false)},{title:t('technicalInfo'),html:Elements.renderTechInfo(item),after:Elements.storageMethod(item.technical_details)}],notes:esc(item.additional_info||'')}};
     },
     // Football e Multisport
     match(item, sport) {
@@ -454,7 +454,7 @@ const ModalAdapters = {
                 awayGoals: Utils.parseGoals(item.score.fullTime?.away),
                 pending: status === 'pending',
                 watchHref: item.media?.embed_video ? `watch.html?id=${item.id}` : '',
-                statsHref: item.media?.has_stats ? `match.html?id=${item.id}&sport=${sport}` : ''
+                statsHref: item.media?.has_stats ? `match.html?id=${encodeURIComponent(item.public_id ?? item.sources?.[0]?.public_id ?? item.id)}&sport=${sport}` : ''
             },
             body: {
                 type: 'sections',
@@ -798,9 +798,9 @@ const MatchModal = {
         shareBtn.title = 'Compartilhar';
         shareBtn.setAttribute('aria-label', 'Compartilhar');
         shareBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>';
-        shareBtn.onclick = () => {
+        let shareId = id; shareBtn.onclick = () => {
             const urlParams = new URLSearchParams(window.location.search);
-            urlParams.set('id', id);
+            urlParams.set('id', shareId);
             urlParams.set('sport', sport);
             const shareUrl = `${window.location.origin}/match.html?${urlParams.toString()}`;
             navigator.clipboard.writeText(shareUrl).then(() => {
@@ -826,7 +826,7 @@ const MatchModal = {
             // Carnaval ainda passa pelo transformData (formato antigo da API)
             const items = sport === 'carnaval' ? APIService.transformData(apiResponse, sport) : apiResponse.data;
             if (!items.length) throw new Error('Item não encontrado');
-            MatchModal.show({ ...items[0], sport });
+            shareId = items[0].public_id ?? items[0].sources?.[0]?.public_id ?? id; MatchModal.show({ ...items[0], sport });
             if (options.requestHtml) body.insertAdjacentHTML('afterbegin', options.requestHtml);
         } catch (err) {
             title.innerHTML = '';
