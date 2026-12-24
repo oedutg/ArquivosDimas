@@ -1,0 +1,125 @@
+// Efí Bank Pix API client using Cloudflare Workers mTLS certificate binding (env.EFI_CERT).
+const EFI_BASES = {
+  live: 'https://pix.api.efipay.com.br',
+  sandbox: 'https://pix-h.api.efipay.com.br'
+};
+
+export const efiModes = ['sandbox', 'live'];
+export const efiBase = mode => EFI_BASES[mode] || EFI_BASES.live;
+export const efiTxidValid = v => typeof v === 'string' && /^[a-zA-Z0-9]{26,35}$/.test(v);
+export const efiTxid = () => crypto.randomUUID().replace(/-/g, '');
+
+function ensureCert(env) {
+  if (!env?.EFI_CERT || typeof env.EFI_CERT.fetch !== 'function') {
+    throw new Error('Certificado mTLS EFI_CERT não configurado no Worker.');
+  }
+  return env.EFI_CERT;
+}
+
+async function efiRequest(env, mode, path, options = {}) {
+  const cert = ensureCert(env);
+  const res = await cert.fetch(efiBase(mode) + path, options);
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 300) }; }
+  }
+  if (!res.ok) {
+    const detail = data?.mensagem || data?.error_description || data?.title || ('HTTP ' + res.status);
+    const err = new Error('Efí Bank: ' + detail);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data || {};
+}
+
+export async function efiToken(env, cred, mode) {
+  if (!cred?.client_id || !cred?.client_secret) {
+    throw new Error('Credenciais do Efí Bank incompletas.');
+  }
+  const auth = btoa(cred.client_id + ':' + cred.client_secret);
+  const data = await efiRequest(env, mode, '/oauth/token', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Basic ' + auth,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ grant_type: 'client_credentials' })
+  });
+  if (!data.access_token) throw new Error('Efí Bank não retornou access_token.');
+  return data.access_token;
+}
+
+export async function efiCreateCharge(env, cred, mode, { txid, amountCents, cpf, name, expiresInSec = 3600, description = 'Pedido Arquivos Dimas' }) {
+  if (!efiTxidValid(txid)) throw new Error('txid inválido.');
+  if (!cred?.pix_key) throw new Error('Chave Pix da Efí não configurada.');
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new Error('Valor inválido.');
+  const token = await efiToken(env, cred, mode);
+  const original = (amountCents / 100).toFixed(2);
+  const payload = {
+    calendario: { expiracao: Math.max(60, Math.min(86400, Math.floor(expiresInSec))) },
+    valor: { original },
+    chave: cred.pix_key,
+    solicitacaoPagador: String(description || 'Pedido').slice(0, 140)
+  };
+  if (cpf && /^\d{11}$/.test(cpf)) {
+    payload.devedor = { cpf, nome: String(name || 'Cliente').slice(0, 200) };
+  }
+  const cob = await efiRequest(env, mode, '/v2/cob/' + encodeURIComponent(txid), {
+    method: 'PUT',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
+  let pixCopyPaste = cob.pixCopiaECola || '';
+  let pixQrBase64 = '';
+  const locId = cob.loc?.id;
+  if (locId != null) {
+    const qr = await efiRequest(env, mode, '/v2/loc/' + encodeURIComponent(String(locId)) + '/qrcode', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token }
+    });
+    pixCopyPaste = qr.qrcode || pixCopyPaste;
+    pixQrBase64 = typeof qr.imagemQrcode === 'string'
+      ? qr.imagemQrcode.replace(/^data:image\/png;base64,/i, '')
+      : '';
+  }
+  return { cob, txid: cob.txid || txid, pixCopyPaste, pixQrBase64 };
+}
+
+export async function efiGetCharge(env, cred, mode, txid) {
+  if (!efiTxidValid(txid)) throw new Error('txid inválido.');
+  const token = await efiToken(env, cred, mode);
+  return efiRequest(env, mode, '/v2/cob/' + encodeURIComponent(txid), {
+    method: 'GET',
+    headers: { Authorization: 'Bearer ' + token }
+  });
+}
+
+export async function efiRegisterWebhook(env, cred, mode, webhookUrl) {
+  if (!cred?.pix_key) throw new Error('Chave Pix da Efí não configurada.');
+  const token = await efiToken(env, cred, mode);
+  return efiRequest(env, mode, '/v2/webhook/' + encodeURIComponent(cred.pix_key), {
+    method: 'PUT',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ webhookUrl })
+  });
+}
+
+export async function efiTestConnection(env, cred, mode) {
+  const hasCert = !!(env?.EFI_CERT && typeof env.EFI_CERT.fetch === 'function');
+  if (!hasCert) {
+    return { ok: false, cert_bound: false, message: 'Binding EFI_CERT não encontrado no Worker.' };
+  }
+  if (!cred?.client_id || !cred?.client_secret || !cred?.pix_key) {
+    return { ok: false, cert_bound: true, message: 'Preencha client_id, client_secret e pix_key da Efí.' };
+  }
+  await efiToken(env, cred, mode);
+  return { ok: true, cert_bound: true, mode, pix_key_configured: true, webhook_configured: !!cred.webhook_secret };
+}
