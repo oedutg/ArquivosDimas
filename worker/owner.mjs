@@ -1,5 +1,6 @@
 import { manualRoutes, manualConfig } from './manual-auth.mjs';
 import { catalogPublic, catalogAdmin, catalogOrderItems } from './catalog.mjs';
+import { efiModes, efiTxid, efiTxidValid, efiCreateCharge, efiGetCharge, efiRegisterWebhook, efiTestConnection } from './efi-pix.mjs';
 // Independent administration API; no requests to the original archive.
 const PREFIX = '/api/owner';
 const TTL = 8 * 60 * 60;
@@ -890,12 +891,172 @@ async function adminDownloads(r,env,path,method){
  const page=results.slice(0,limit);
  return json({events:page.map(dlEvent),nextCursor:results.length>limit?String(page[page.length-1].id):null});
 }
+const efiDefault={enabled:false,mode:'sandbox'};
+async function efiRowByTxid(db,txid,sub=null){
+ const sql=sub
+  ?"SELECT o.id,o.data FROM owner_orders o JOIN owner_order_identity i ON i.order_id=o.id WHERE i.google_sub=? AND json_extract(o.data,'$.payment.provider')='efi' AND json_extract(o.data,'$.payment.efiTxid')=?"
+  :"SELECT id,data FROM owner_orders WHERE json_extract(data,'$.payment.provider')='efi' AND json_extract(data,'$.payment.efiTxid')=?";
+ return sub?db.prepare(sql).bind(sub,txid).first():db.prepare(sql).bind(txid).first();
+}
+async function syncEfi(env,o,cob){
+ const p=o.payment;
+ if(p?.provider!=='efi'||cob?.txid!==p.efiTxid||cents(cob?.valor?.original)!==cents(p.quote?.amount))throw new Error('payment_mismatch');
+ const isApproved=cob.status==='CONCLUIDA';
+ const isCancelled=['REMOVIDA_PELO_USUARIO_RECEBEDOR','REMOVIDA_PELO_PSP'].includes(cob.status);
+ if(p.status==='approved'&&!isCancelled&&!isApproved)return o;
+ return updatePayment(env.DB,o.id,p.attempt,x=>{
+  const a=x.payment;
+  if(a.status==='approved'&&!isCancelled)return false;
+  if(a.status==='cancelled')return false;
+  if(a.status==='pending'&&!isApproved&&!isCancelled)return false;
+  if(isApproved){
+   a.live=a.mode==='live';
+   a.status=a.live?'approved':'test_approved';
+   a.paidAt=cob.pix?.[0]?.horario||new Date().toISOString();
+  }else if(isCancelled){
+   a.status='cancelled';
+   a.live=false;
+  }else a.status='pending';
+  if(a.status!=='pending'){delete a.pixQrBase64;delete a.pixCopyPaste;}
+ });
+}
+async function efiWebhook(r,env,path,method){
+ if(path!==PREFIX+'/webhooks/efi')return null;
+ if(method!=='POST')return error('Método inválido.',405);
+ try{
+  const cfg=await setting(env.DB,'efi',efiDefault),cred=await readPaymentCredentials(env,'efi');
+  const provided=new URL(r.url).searchParams.get('token')||r.headers.get('x-webhook-secret')||'';
+  if(!cred.webhook_secret||!provided||await digest(provided)!==await digest(cred.webhook_secret))return error('Assinatura inválida.',401);
+  const payload=await body(r).catch(()=>({}));
+  const list=Array.isArray(payload?.pix)?payload.pix:[];
+  const mode=efiModes.includes(cfg.mode)?cfg.mode:'sandbox';
+  for(const entry of list){
+   const txid=entry?.txid;
+   if(!efiTxidValid(txid))continue;
+   const row=await efiRowByTxid(env.DB,txid);
+   if(!row)continue;
+   const o=JSON.parse(row.data);
+   if(o.payment?.status==='creating')continue;
+   const cob=await efiGetCharge(env,cred,o.payment?.mode||mode,txid);
+   await syncEfi(env,o,cob);
+  }
+  return json({ok:true});
+ }catch(e){console.error('Efí webhook error',e?.name||'Error');return error('Falha ao processar webhook Efí.',500);}
+}
+async function efiCheckout(r,env,path,method){
+ const isCreate=path===PREFIX+'/efi/create';
+ const m=path.match(/^\/api\/owner\/efi\/([a-zA-Z0-9]{26,35})\/status$/);
+ if(!isCreate&&!m)return null;
+ const s=await siteSession(r,env);
+ if(!s)return error('Faça login para continuar.',401);
+ const cfg=await setting(env.DB,'efi',efiDefault),cred=await readPaymentCredentials(env,'efi');
+ if(isCreate){
+  if(method!=='POST')return error('Método inválido.',405);
+  if(!cfg.enabled)return error('Pagamento via Efí Bank não está ativo.',503);
+  if(!cred.client_id||!cred.client_secret||!cred.pix_key)return error('Credenciais do Efí Bank incompletas.',503);
+  let input;try{input=await body(r);}catch{return error('Dados inválidos.',400);}
+  if(!orderIdValid(input?.orderId))return error('Pedido inválido.',400);
+  const cpf=String(input?.cpf||'').replace(/\D/g,'');
+  if(!cpfValid(cpf))return error('Informe um CPF válido.',400);
+  const row=await paymentRow(env.DB,input.orderId,s.sub);
+  if(!row)return error('Pedido não encontrado.',404);
+  const o=JSON.parse(row.data);
+  if(releasedOrder(o)||o.paymentExternal||o.status!=='ready')return error('Este pedido não está pronto para pagamento Pix.',409);
+  if(o.payment&&['approved','test_approved'].includes(o.payment.status))return error('Este pedido já foi pago.',409);
+  const pc=await paymentConfig(env),quote=await orderPricing(env.DB,o,pc.globals);
+  const mode=efiModes.includes(cfg.mode)?cfg.mode:'sandbox';
+  const txid=efiTxid(),attempt=crypto.randomUUID(),startedAt=Date.now(),expiresAt=new Date(startedAt+3600000).toISOString();
+  const next={...o,updatedAt:new Date().toISOString(),payment:{provider:'efi',mode,efiTxid:txid,attempt,status:'creating',startedAt,quote,expiresAt,live:false}};
+  const res=await env.DB.prepare('UPDATE owner_orders SET data=? WHERE id=? AND data=?').bind(JSON.stringify(next),o.id,row.data).run();
+  if(!res.meta.changes)return error('Pedido alterado. Tente novamente.',409);
+  try{
+   const charge=await efiCreateCharge(env,cred,mode,{txid,amountCents:cents(quote.amount),cpf,name:o.user?.name||s.name||'Cliente',expiresInSec:3600,description:'Pedido '+o.id});
+   const saved=await updatePayment(env.DB,o.id,attempt,x=>{
+    x.payment.status='pending';
+    x.payment.efiTxid=charge.txid;
+    x.payment.pixCopyPaste=charge.pixCopyPaste;
+    x.payment.pixQrBase64=charge.pixQrBase64;
+   });
+   return json({provider:'efi',mode,paymentId:saved.payment.efiTxid,txid:saved.payment.efiTxid,pixCopyPaste:saved.payment.pixCopyPaste,pixQrBase64:saved.payment.pixQrBase64,amount:quote.amount,expiresAt,status:'pending'});
+  }catch(e){
+   await updatePayment(env.DB,o.id,attempt,x=>{x.payment.status='cancelled';}).catch(()=>{});
+   return error(e?.message||'Não foi possível gerar o Pix na Efí.',502);
+  }
+ }
+ if(method!=='GET')return error('Método inválido.',405);
+ const txid=m[1];
+ const row=await efiRowByTxid(env.DB,txid,s.sub);
+ if(!row)return error('Cobrança não encontrada.',404);
+ const o=JSON.parse(row.data);
+ if(o.payment?.status==='pending'){
+  try{
+   const mode=o.payment.mode||cfg.mode||'sandbox';
+   const cob=await efiGetCharge(env,cred,mode,txid);
+   const updated=await syncEfi(env,o,cob);
+   return json({provider:'efi',txid,status:updated.payment?.status,paidAt:updated.payment?.paidAt||null,expiresAt:updated.payment?.expiresAt||null,amount:updated.payment?.quote?.amount});
+  }catch{return json({provider:'efi',txid,status:o.payment?.status,paidAt:o.payment?.paidAt||null,expiresAt:o.payment?.expiresAt||null,amount:o.payment?.quote?.amount});}
+ }
+ return json({provider:'efi',txid,status:o.payment?.status,paidAt:o.payment?.paidAt||null,expiresAt:o.payment?.expiresAt||null,amount:o.payment?.quote?.amount});
+}
+async function efiAdmin(r,env,path,method){
+ if(!path.startsWith(PREFIX+'/admin/efi-settings'))return null;
+ const db=env.DB;
+ const prev=await setting(db,'efi',efiDefault);
+ let cred=await readPaymentCredentials(env,'efi');
+ const certBound=!!(env?.EFI_CERT&&typeof env.EFI_CERT.fetch==='function');
+ const info=v=>({...v,cert_bound:certBound,efi_configured:!!(cred.client_id&&cred.client_secret&&cred.pix_key),pix_key_configured:!!cred.pix_key,webhook_configured:!!cred.webhook_secret,webhook_url:new URL(r.url).origin+PREFIX+'/webhooks/efi'});
+ if(path===PREFIX+'/admin/efi-settings'){
+  if(method==='GET')return json(info(prev));
+  if(method!=='PUT')return error('Método inválido.',405);
+  try{
+   const x=await body(r);if(!validObject(x))throw Error('Dados inválidos.');
+   if(Object.keys(x).some(k=>!['enabled','mode','client_id','client_secret','pix_key','webhook_secret','remove_credentials'].includes(k)))throw Error('Campos inválidos.');
+   if('enabled'in x)prev.enabled=x.enabled===true;
+   if('mode'in x){if(!efiModes.includes(x.mode))throw Error('Ambiente inválido.');prev.mode=x.mode;}
+   const stmts=[];
+   if(x.remove_credentials===true||'client_id'in x||'client_secret'in x||'pix_key'in x||'webhook_secret'in x){
+    if(await hasOpenPayment(db,'efi'))throw Error('Há pagamentos Pix da Efí pendentes. Aguarde a confirmação antes de trocar as credenciais.');
+   }
+   if(x.remove_credentials===true){
+    cred={};prev.enabled=false;
+    stmts.push(db.prepare('DELETE FROM owner_admin_settings WHERE key=?').bind(credentialSlot('efi')));
+   }else{
+    const patch=Object.fromEntries(['client_id','client_secret','pix_key','webhook_secret'].filter(k=>k in x).map(k=>[k,x[k]]));
+    if(Object.keys(patch).length){
+     cred=credentialPatch(cred,patch,['client_id','client_secret','pix_key','webhook_secret']);
+     stmts.push(await encryptedPaymentStatement(env,'efi',cred));
+    }
+   }
+   stmts.push(settingStatement(db,'efi',prev));
+   await db.batch(stmts);
+   return json({success:true,...info(prev)});
+  }catch(e){return error(e instanceof SyntaxError?'JSON inválido.':e.message,400);}
+ }
+ if(path===PREFIX+'/admin/efi-settings/test'){
+  if(method!=='POST')return error('Método inválido.',405);
+  try{return json(await efiTestConnection(env,cred,efiModes.includes(prev.mode)?prev.mode:'sandbox'));}
+  catch(e){return error(e?.message||'Não foi possível testar o Efí Bank.',502);}
+ }
+ if(path===PREFIX+'/admin/efi-settings/webhook'){
+  if(method!=='POST')return error('Método inválido.',405);
+  try{
+   const secret=cred.webhook_secret||random();
+   const nextCred={...cred,webhook_secret:secret};
+   const mode=efiModes.includes(prev.mode)?prev.mode:'sandbox';
+   const url=new URL(r.url).origin+PREFIX+'/webhooks/efi?token='+encodeURIComponent(secret);
+   const res=await efiRegisterWebhook(env,nextCred,mode,url);
+   await (await encryptedPaymentStatement(env,'efi',nextCred)).run();
+   return json({ok:true,webhook_configured:true,efi:res});
+  }catch(e){return error(e?.message||'Não foi possível registrar o webhook na Efí.',502);}
+ }
+ return null;
+}
 
 export default {async fetch(request,env){
   const u=new URL(request.url), path=u.pathname, method=request.method;
   if(!path.startsWith(PREFIX+'/'))return env.ASSETS?env.ASSETS.fetch(request):new Response('Not found',{status:404});
   if(!['GET','POST','PUT','PATCH','DELETE'].includes(method))return error('Método não permitido.',405);
-  if(method!=='GET' && !/^\/api\/owner\/webhooks\/(mercadopago|paypal\/(sandbox|live))$/.test(path) && request.headers.get('Origin')!==u.origin)return error('Origem não autorizada.',403);
+  if(method!=='GET' && !/^\/api\/owner\/webhooks\/(mercadopago|efi|paypal\/(sandbox|live))$/.test(path) && request.headers.get('Origin')!==u.origin)return error('Origem não autorizada.',403);
   if(!env.DB || !env.GOOGLE_CLIENT_ID || !allow(env).length)return error('Administração ainda não configurada.',503);
   try{
     if(path===PREFIX+'/health'&&method==='GET'){
@@ -903,7 +1064,9 @@ export default {async fetch(request,env){
       const cfg=await paymentConfig(env);return json({mercadopago:cfg.mp?'pronto para configuração de pedidos':'configuração incompleta',paypal:cfg.paypal?'credenciais cadastradas ('+cfg.mode+')':'não configurado',timestamp:new Date().toISOString()});
     }
     const webhook=await webhookRoutes(request,env,path,method);if(webhook)return webhook;
+    const efiHook=await efiWebhook(request,env,path,method);if(efiHook)return efiHook;
     const checkout=await checkoutRoutes(request,env,path,method);if(checkout)return checkout;
+    const efiPay=await efiCheckout(request,env,path,method);if(efiPay)return efiPay;
     const siteAuthResponse=await siteAuth(request,env,path,method);if(siteAuthResponse)return siteAuthResponse;
     const delivery=await downloadRequest(request,env,path,method);if(delivery)return delivery;
     const ordersResponse=await publicOrders(request,env,path,method);if(ordersResponse)return ordersResponse;
@@ -956,6 +1119,7 @@ export default {async fetch(request,env){
     const catalogSettings=await catalogAdmin(request,env,path,method);if(catalogSettings)return catalogSettings;
     const logsResponse=await adminDownloads(request,env,path,method);if(logsResponse)return logsResponse;
     const settingsResponse=await adminSettings(request,env,path,method,session);if(settingsResponse)return settingsResponse;
+    const efiSettings=await efiAdmin(request,env,path,method);if(efiSettings)return efiSettings;
     const adminOrderResponse=await adminOrders(request,env,path,method);if(adminOrderResponse)return adminOrderResponse;
     const adminContent=await contentRoutes(request,env,path,method,true);if(adminContent)return adminContent;
     if(path===PREFIX+'/session' && method==='GET'){const p=await env.DB.prepare('SELECT name,picture FROM owner_admin_profiles WHERE email=?').bind(session.email).first();return json({email:session.email,name:p?.name||session.email,picture:p?.picture||''});}
