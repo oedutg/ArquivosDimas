@@ -190,11 +190,11 @@ const AdminCatalog=(()=>{
   i.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();ok.click();}if(e.key==='Escape')cancel.click();});
  }
  function form(s,meta,isNew=false){
-  const c=isNew?card('Nova fonte',$('cat-sources')):group('', $('cat-sources'),'source:'+s.id,sourceSummary(s,meta));
+  const c=isNew?card('Nova fonte',$('cat-sources')):group('', $('cat-sources'),'source:'+s.id,sourceSummary(s,meta)),motorFields=game?.sport==='motor'?[['event_name','Nome do evento','text','Classificatória, Corrida…'],['event_date','Data do evento','date',''],['event_country','País / bandeira','text','Brasil, Mônaco, Itália…']]:[];
   if(!isNew){
    field(c,'ID público',s.public_id,'number',v=>save('/sources',{id:s.id,field:'public_id',value:Number(v)}));
    note(c,'ID independente da planilha, da data e da API. Não altera pedidos existentes.');
-   for(const [k,label,type] of specs)field(c,label,s[k],type,v=>save('/sources',{id:s.id,field:k,value:type==='number'?(v===''?null:Number(v)):v}));
+   const se=meta.source_events?.[s.id]||{};for(const [k,label,type,ph] of motorFields){field(c,label,se[k.slice(6)]||'',type,v=>save('/sources',{id:s.id,field:k,value:v.trim()}));if(ph)c.lastElementChild.querySelector('input').placeholder=ph;}for(const [k,label,type] of specs)field(c,label,s[k],type,v=>save('/sources',{id:s.id,field:k,value:type==='number'?(v===''?null:Number(v)):v}));
    field(c,'Logo da emissora (URL)',meta.source_logo_overrides?.[s.id]||'','url',v=>save('/sources',{id:s.id,field:'station_logo_url',value:v.trim()}));
    note(c,'Vazio: usa a logo automática da emissora.');
    field(c,'Preço da fonte (R$)',decimal(meta.source_prices?.[s.id]),'price',v=>save('/sources',{id:s.id,field:'price_cents',value:price(v)}));
@@ -205,7 +205,7 @@ const AdminCatalog=(()=>{
   }
   editing=c;
   note(c,'O ID público será gerado automaticamente e poderá ser editado após salvar.');
-  const f=document.createElement('form');c.append(f);
+  const f=document.createElement('form');c.append(f);for(const [k,label,type,ph] of motorFields){const l=document.createElement('label');l.className='cat-field';l.textContent=label;const i=inputFor(type,'');i.name=k;if(ph)i.placeholder=ph;l.append(i);f.append(l);}
   for(const [k,label,type] of [...specs,['station_logo_url','Logo da emissora (URL)','url'],['price_cents','Preço da fonte (R$)','price']]){
    const l=document.createElement('label');l.className='cat-field';l.textContent=label;const i=inputFor(type,s[k]);i.name=k;i.required=k==='station';l.append(i);f.append(l);
   }
