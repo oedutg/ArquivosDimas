@@ -111,7 +111,7 @@ function fileInfo(item) {
         { label: 'ID',             value: item.public_id ?? item.id },
         { label: t('quality'),     value: tech.video_quality },
         { label: t('audioFormat'), value: tech.audio_format },
-        { label: t('bitrate'),     value: tech.video_bitrate ? `${tech.video_bitrate} Mbps` : '' },
+        { label: t('bitrate'),     value: (() => { const r = tech.video_bitrate != null && !Utils.isBlank(tech.video_bitrate) ? String(tech.video_bitrate).trim() : ''; if (!r) return ''; const n = parseFloat(r.replace(/,/g, '.').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? `${Number(n.toFixed(2))} Mbps` : (/mbps/i.test(r) ? r : `${r} Mbps`); })() },
         { label: t('duration'),    value: tech.duration },
         { label: t('fileSize'),    value: Utils.formatSize(tech.file_size) },
     ].filter(r => !Utils.isBlank(r.value))
