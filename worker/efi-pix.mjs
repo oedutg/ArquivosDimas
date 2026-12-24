@@ -17,20 +17,39 @@ function ensureCert(env) {
 }
 
 async function efiRequest(env, mode, path, options = {}) {
-  const cert = ensureCert(env);
   const headers = {
     Accept: 'application/json',
     'User-Agent': 'ArquivosDimas/1.0',
     ...(options.headers || {})
   };
-  const res = await cert.fetch(efiBase(mode) + path, { ...options, headers });
+  let res;
+  if (env?.EFI_PROXY_URL && env?.EFI_PROXY_SECRET) {
+    const proxyUrl = String(env.EFI_PROXY_URL).replace(/\/+$/, '') + '/proxy';
+    res = await fetch(proxyUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-proxy-secret': env.EFI_PROXY_SECRET
+      },
+      body: JSON.stringify({
+        mode: mode === 'live' ? 'live' : 'sandbox',
+        path,
+        method: options.method || 'GET',
+        headers,
+        body: options.body ?? null
+      })
+    });
+  } else {
+    const cert = ensureCert(env);
+    res = await cert.fetch(efiBase(mode) + path, { ...options, headers });
+  }
   const text = await res.text();
   let data = null;
   if (text) {
     try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 300) }; }
   }
   if (!res.ok) {
-    const detail = data?.mensagem || data?.error_description || data?.title || data?.raw?.slice(0, 160) ||  ('HTTP ' + res.status);
+    const detail = data?.mensagem || data?.error_description || data?.detail || data?.title || data?.error || data?.raw?.slice(0, 160) || ('HTTP ' + res.status);
     const err = new Error('Efí Bank: ' + detail);
     err.status = res.status;
     err.data = data;
@@ -118,9 +137,10 @@ export async function efiRegisterWebhook(env, cred, mode, webhookUrl) {
 }
 
 export async function efiTestConnection(env, cred, mode) {
-  const hasCert = !!(env?.EFI_CERT && typeof env.EFI_CERT.fetch === 'function');
+  const hasProxy = !!(env?.EFI_PROXY_URL && env?.EFI_PROXY_SECRET);
+  const hasCert = hasProxy || !!(env?.EFI_CERT && typeof env.EFI_CERT.fetch === 'function');
   if (!hasCert) {
-    return { ok: false, cert_bound: false, message: 'Binding EFI_CERT não encontrado no Worker.' };
+    return { ok: false, cert_bound: false, message: 'Configure EFI_PROXY_URL/EFI_PROXY_SECRET ou o binding EFI_CERT no Worker.' };
   }
   if (!cred?.client_id || !cred?.client_secret || !cred?.pix_key) {
     return { ok: false, cert_bound: true, message: 'Preencha client_id, client_secret e pix_key da Efí.' };
