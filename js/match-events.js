@@ -205,11 +205,11 @@ function motorEventDetail(evt, index) {
     const carousels = [];
 
     let imageHtml = '';
-    if (evt.media?.image) {
+    const imgSrc = img => /^https?:\/\//i.test(img) ? img : CONFIG.IMAGE_CONTENT_URL + img; if (evt.media?.image && (!Array.isArray(evt.media.image) || evt.media.image.length)) {
         const carouselId = `carousel-motor-${index}`;
         const images = Array.isArray(evt.media.image)
-            ? evt.media.image.map(img => CONFIG.IMAGE_CONTENT_URL + img)
-            : CONFIG.IMAGE_CONTENT_URL + evt.media.image;
+            ? evt.media.image.map(imgSrc)
+            : imgSrc(evt.media.image);
         if (Array.isArray(images) && images.length > 1) carousels.push({ id: carouselId, images });
         imageHtml = `<div class="event-panel-image">${ImageCarousel.renderHTML(images, carouselId)}</div>`;
     }
@@ -230,7 +230,7 @@ function motorEventDetail(evt, index) {
         html: `<article class="event-detail" aria-live="polite">
             <header class="event-detail-head">
                 <h3 class="event-detail-title">${Utils.escapeHtml(title)}</h3>
-                ${date ? `<span class="event-detail-date">${Utils.escapeHtml(date)}</span>` : ''}${flagHtml}${typeof evt.available === 'boolean' ? `<span class="event-detail-date">${Utils.escapeHtml(evt.available ? 'Disponível no acervo' : 'Indisponível no acervo')}</span>` : ''}
+                ${date ? `<span class="event-detail-date">${Utils.escapeHtml(date)}</span>` : ''}${flagHtml}${typeof evt.available === 'boolean' ? `<span class="event-detail-date">${Utils.escapeHtml(evt.available ? 'Disponível no acervo' : 'Indisponível no acervo')}</span>` : ''}${evt.public_id != null ? `<span class="event-detail-date">ID: ${Utils.escapeHtml(String(evt.public_id))}</span>` : ''}
             </header>
             ${imageHtml}${broadcast}${file}${eventNotes(evt.additional_info)}
         </article>`,
