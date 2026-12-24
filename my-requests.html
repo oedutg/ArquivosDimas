@@ -180,9 +180,9 @@ function paymentSummaryHtml(o) {
         </div>`;
     }
 
-    // Pago via Pix (Mercado Pago) ou liberado manualmente
+    // Pago via Pix (Efí ou Mercado Pago) ou liberado manualmente
     if (A.paid) {
-        const viaPix  = !!pay?.mpPaymentId || pay?.provider === 'mercadopago';
+        const viaPix  = !!pay?.mpPaymentId || pay?.efiTxid || ['mercadopago', 'efi'].includes(pay?.provider);
         const amount  = pay?.amount ?? o.valueEffective?.amount;
         const cur     = pay?.currency ?? o.valueEffective?.currency ?? 'BRL';
         return `<div class="rq-pay">

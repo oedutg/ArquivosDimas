@@ -2748,14 +2748,20 @@ async function loadEfiSettings() {
         if (!res.ok) throw new Error(data.error || 'Configuração Efí indisponível.');
         document.getElementById('efi-enabled').checked = data.enabled === true;
         document.getElementById('efi-mode').value = data.mode === 'live' ? 'live' : 'sandbox';
-        document.getElementById('efi-cert-status').textContent = data.cert_bound ? 'Vinculado' : 'Pendente (EFI_CERT)';
+        document.getElementById('efi-cert-status').textContent = data.transport === 'proxy'
+            ? 'Proxy mTLS (EFI_PROXY_URL)'
+            : data.cert_bound ? 'Vinculado (EFI_CERT)' : 'Pendente (EFI_CERT ou proxy)';
         document.getElementById('efi-client-id').placeholder = data.efi_configured ? '••••••• (configurado)' : 'Client_Id_...';
         document.getElementById('efi-client-secret').placeholder = data.efi_configured ? '••••••• (configurado)' : 'Client_Secret_...';
         document.getElementById('efi-pix-key').placeholder = data.pix_key_configured ? '••••••• (configurado)' : 'CPF, e-mail, telefone ou EVP';
         document.getElementById('efi-webhook-url').textContent = data.webhook_url || '—';
-        document.getElementById('efi-webhook-note').textContent = data.webhook_configured ? 'Webhook registrado com token secreto.' : 'Salve as credenciais e clique em Registrar webhook.';
+        document.getElementById('efi-webhook-note').textContent = data.webhook_registered
+            ? 'Webhook registrado na Efí com token secreto (ignorar=/pix).'
+            : data.webhook_configured
+                ? 'Token salvo, mas o registro na Efí ainda não foi confirmado. Clique em Registrar webhook.'
+                : 'Salve as credenciais e clique em Registrar webhook.';
         const dot = document.getElementById('efi-status-dot');
-        const ready = data.cert_bound && data.efi_configured && data.webhook_configured && data.enabled;
+        const ready = data.cert_bound && data.efi_configured && data.webhook_registered && data.enabled;
         dot.className = 'mp-status-dot ' + (ready ? 'ok' : (data.efi_configured || data.cert_bound) ? 'waiting' : 'err');
         dot.title = ready ? 'Efí Bank ativo e configurado' : data.efi_configured ? 'Aguardando certificado/webhook ou ativação' : 'Não configurado';
     } catch (e) {
@@ -2795,7 +2801,7 @@ async function testEfiCredentials() {
         const res = await admFetch(`${ADM_CFG.paymentsBase}/admin/efi-settings/test`, { method: 'POST' });
         const data = await res.json();
         if (!res.ok || !data.ok) return ppSetMsg('efi-credential-msg', data.error || data.message || 'Falha no teste.', 'err');
-        ppSetMsg('efi-credential-msg', `Conexão OK (${data.mode}). ${data.webhook_configured ? 'Webhook configurado.' : 'Webhook pendente.'}`, data.webhook_configured ? 'ok' : '');
+        ppSetMsg('efi-credential-msg', `Conexão OK (${data.mode}, ${data.transport === 'proxy' ? 'proxy mTLS' : 'EFI_CERT'}). ${data.webhook_configured ? 'Token do webhook salvo.' : 'Webhook pendente.'}`, data.webhook_configured ? 'ok' : '');
     } catch { ppSetMsg('efi-credential-msg', 'Falha de conexão.', 'err'); }
 }
 async function registerEfiWebhook() {
@@ -2805,7 +2811,7 @@ async function registerEfiWebhook() {
         const data = await res.json();
         if (!res.ok || !data.ok) return ppSetMsg('efi-credential-msg', data.error || 'Falha ao registrar webhook.', 'err');
         await loadEfiSettings();
-        ppSetMsg('efi-credential-msg', 'Webhook registrado na Efí.', 'ok');
+        ppSetMsg('efi-credential-msg', 'Webhook registrado na Efí (skip-mTLS + token + ignorar=/pix).', 'ok');
     } catch { ppSetMsg('efi-credential-msg', 'Falha de conexão.', 'err'); }
 }
 async function removeEfiCredentials() {
