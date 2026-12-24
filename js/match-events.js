@@ -217,7 +217,7 @@ function motorEventDetail(evt, index) {
     const title = LanguageManager.translateText(evt.event_type) || t('evento');
     const date = Utils.formatMatchDate(evt.utcDate);
 
-    const broadcast = eventSection(t('tvInfo'), eventRows([
+    const country = String(evt.event_country || evt.country || '').trim(), flagSlug = country.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''), flagHtml = country ? `<span class="event-detail-date">${flagSlug ? `<img src="city_flag/${flagSlug}.svg" alt="${Utils.escapeHtml(country)}" width="18" height="12" style="vertical-align:middle;margin-right:4px;border-radius:2px" onerror="this.remove()">` : ''}${Utils.escapeHtml(country)}</span>` : ''; const broadcast = eventSection(t('tvInfo'), eventRows([
         { label: t('broadcaster'), value: station.name },
         { label: t('narration'),   value: station.commentary },
         { label: t('origin'),      value: station.source_type ? LanguageManager.translateText(station.source_type) : '' },
@@ -230,7 +230,7 @@ function motorEventDetail(evt, index) {
         html: `<article class="event-detail" aria-live="polite">
             <header class="event-detail-head">
                 <h3 class="event-detail-title">${Utils.escapeHtml(title)}</h3>
-                ${date ? `<span class="event-detail-date">${Utils.escapeHtml(date)}</span>` : ''}${typeof evt.available === 'boolean' ? `<span class="event-detail-date">${Utils.escapeHtml(evt.available ? 'Disponível no acervo' : 'Indisponível no acervo')}</span>` : ''}
+                ${date ? `<span class="event-detail-date">${Utils.escapeHtml(date)}</span>` : ''}${flagHtml}${typeof evt.available === 'boolean' ? `<span class="event-detail-date">${Utils.escapeHtml(evt.available ? 'Disponível no acervo' : 'Indisponível no acervo')}</span>` : ''}
             </header>
             ${imageHtml}${broadcast}${file}${eventNotes(evt.additional_info)}
         </article>`,
