@@ -30,7 +30,7 @@ async function efiRequest(env, mode, path, options = {}) {
     try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 300) }; }
   }
   if (!res.ok) {
-    const detail = data?.mensagem || data?.error_description || data?.title || ('HTTP ' + res.status);
+    const detail = data?.mensagem || data?.error_description || data?.title || data?.raw?.slice(0, 160) ||  ('HTTP ' + res.status);
     const err = new Error('Efí Bank: ' + detail);
     err.status = res.status;
     err.data = data;
