@@ -878,6 +878,68 @@
                             <button class="action-btn btn-primary ml-auto" onclick="checkHealth()">Verificar</button>
                         </div>
                     </div>
+                    <div class="adm-nav-divider"></div>
+
+                    <!-- Efí Bank (Pix mTLS) -->
+                    <div class="mp-settings-card">
+                        <div class="detail-list">
+                            <div class="detail-list-item">
+                                <span class="detail-list-label">
+                                    <div class="mp-settings-head-title">Efí Bank (Pix mTLS)</div>
+                                </span>
+                                <span class="detail-list-value" id="efi-status-dot" title="Não configurado"></span>
+                            </div>
+                            <div class="detail-list-item">
+                                <span class="detail-list-label">Ativo no checkout</span>
+                                <span class="detail-list-value">
+                                    <input id="efi-enabled" type="checkbox">
+                                </span>
+                            </div>
+                            <div class="detail-list-item">
+                                <span class="detail-list-label">Ambiente</span>
+                                <span class="detail-list-value">
+                                    <select class="field field--end-aligned" id="efi-mode">
+                                        <option value="sandbox">Homologação (sandbox)</option>
+                                        <option value="live">Produção (live)</option>
+                                    </select>
+                                </span>
+                            </div>
+                            <div class="detail-list-item">
+                                <span class="detail-list-label">Certificado mTLS (EFI_CERT)</span>
+                                <span class="detail-list-value" id="efi-cert-status">—</span>
+                            </div>
+                            <div class="detail-list-item">
+                                <span class="detail-list-label">Client ID</span>
+                                <span class="detail-list-value">
+                                    <input class="field field--end-aligned" id="efi-client-id" type="password" autocomplete="new-password" spellcheck="false" placeholder="Client_Id_...">
+                                </span>
+                            </div>
+                            <div class="detail-list-item">
+                                <span class="detail-list-label">Client Secret</span>
+                                <span class="detail-list-value">
+                                    <input class="field field--end-aligned" id="efi-client-secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="Client_Secret_...">
+                                </span>
+                            </div>
+                            <div class="detail-list-item">
+                                <span class="detail-list-label">Chave Pix</span>
+                                <span class="detail-list-value">
+                                    <input class="field field--end-aligned" id="efi-pix-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="CPF, e-mail, telefone ou EVP">
+                                </span>
+                            </div>
+                            <div class="detail-list-item adm-msg-row"><span class="detail-list-label"><span class="adm-amount-msg" id="efi-credential-msg" role="status" aria-live="polite"></span></span></div>
+                            <div class="button-group">
+                                <button type="button" class="action-btn btn-ghost" onclick="removeEfiCredentials()">Remover</button>
+                                <button type="button" class="action-btn btn-ghost" onclick="testEfiCredentials()">Testar conexão</button>
+                                <button type="button" class="action-btn btn-ghost" onclick="registerEfiWebhook()">Registrar webhook</button>
+                                <button type="button" class="action-btn btn-primary" onclick="saveEfiSettings()">Salvar Efí</button>
+                            </div>
+                            <div class="adm-webhook-row">
+                                <div class="adm-webhook-head"><span>URL do webhook</span><button type="button" class="action-btn btn-ghost btn-xs" onclick="copyPaymentWebhook('efi-webhook-url','efi-credential-msg')">Copiar</button></div>
+                                <span id="efi-webhook-url" class="mono text-xs adm-webhook-url">—</span>
+                                <span id="efi-webhook-note" class="text-xs text-secondary"></span>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
             </div>
@@ -2603,6 +2665,7 @@ async function loadMpSettings() {
         document.getElementById('mp-webhook-note').textContent = data.mp_webhook_configured ? 'Assinatura secreta cadastrada.' : 'Cadastre a URL no Mercado Pago e salve a assinatura secreta para confirmar os pagamentos.';
 
         recalcSettingsTotal('mp');
+        loadEfiSettings();
     } catch(e) {
         console.error('[loadMpSettings]', e);
     }
@@ -2676,6 +2739,91 @@ async function removeMpCredentials() {
         await loadMpSettings();
         ppSetMsg('mp-credential-msg','Credenciais removidas.','ok');
     } catch { ppSetMsg('mp-credential-msg','Falha de conexão.','err'); }
+}
+// ── Configurações do Efí Bank (Pix mTLS) ─────────────────────────────────
+async function loadEfiSettings() {
+    try {
+        const res = await admFetch(`${ADM_CFG.paymentsBase}/admin/efi-settings`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Configuração Efí indisponível.');
+        document.getElementById('efi-enabled').checked = data.enabled === true;
+        document.getElementById('efi-mode').value = data.mode === 'live' ? 'live' : 'sandbox';
+        document.getElementById('efi-cert-status').textContent = data.cert_bound ? 'Vinculado' : 'Pendente (EFI_CERT)';
+        document.getElementById('efi-client-id').placeholder = data.efi_configured ? '••••••• (configurado)' : 'Client_Id_...';
+        document.getElementById('efi-client-secret').placeholder = data.efi_configured ? '••••••• (configurado)' : 'Client_Secret_...';
+        document.getElementById('efi-pix-key').placeholder = data.pix_key_configured ? '••••••• (configurado)' : 'CPF, e-mail, telefone ou EVP';
+        document.getElementById('efi-webhook-url').textContent = data.webhook_url || '—';
+        document.getElementById('efi-webhook-note').textContent = data.webhook_configured ? 'Webhook registrado com token secreto.' : 'Salve as credenciais e clique em Registrar webhook.';
+        const dot = document.getElementById('efi-status-dot');
+        const ready = data.cert_bound && data.efi_configured && data.webhook_configured && data.enabled;
+        dot.className = 'mp-status-dot ' + (ready ? 'ok' : (data.efi_configured || data.cert_bound) ? 'waiting' : 'err');
+        dot.title = ready ? 'Efí Bank ativo e configurado' : data.efi_configured ? 'Aguardando certificado/webhook ou ativação' : 'Não configurado';
+    } catch (e) {
+        console.error('[loadEfiSettings]', e);
+    }
+}
+async function saveEfiSettings() {
+    const body = {
+        enabled: document.getElementById('efi-enabled').checked,
+        mode: document.getElementById('efi-mode').value
+    };
+    const cid = document.getElementById('efi-client-id').value.trim();
+    const cs = document.getElementById('efi-client-secret').value.trim();
+    const pk = document.getElementById('efi-pix-key').value.trim();
+    if (cid) body.client_id = cid;
+    if (cs) body.client_secret = cs;
+    if (pk) body.pix_key = pk;
+    ppSetMsg('efi-credential-msg', 'Salvando...');
+    try {
+        const res = await admFetch(`${ADM_CFG.paymentsBase}/admin/efi-settings`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (!res.ok) return ppSetMsg('efi-credential-msg', data.error || 'Erro ao salvar.', 'err');
+        document.getElementById('efi-client-id').value = '';
+        document.getElementById('efi-client-secret').value = '';
+        document.getElementById('efi-pix-key').value = '';
+        await loadEfiSettings();
+        ppSetMsg('efi-credential-msg', 'Configurações do Efí Bank salvas.', 'ok');
+    } catch { ppSetMsg('efi-credential-msg', 'Falha de conexão.', 'err'); }
+}
+async function testEfiCredentials() {
+    ppSetMsg('efi-credential-msg', 'Testando...');
+    try {
+        const res = await admFetch(`${ADM_CFG.paymentsBase}/admin/efi-settings/test`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok || !data.ok) return ppSetMsg('efi-credential-msg', data.error || data.message || 'Falha no teste.', 'err');
+        ppSetMsg('efi-credential-msg', `Conexão OK (${data.mode}). ${data.webhook_configured ? 'Webhook configurado.' : 'Webhook pendente.'}`, data.webhook_configured ? 'ok' : '');
+    } catch { ppSetMsg('efi-credential-msg', 'Falha de conexão.', 'err'); }
+}
+async function registerEfiWebhook() {
+    ppSetMsg('efi-credential-msg', 'Registrando webhook...');
+    try {
+        const res = await admFetch(`${ADM_CFG.paymentsBase}/admin/efi-settings/webhook`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok || !data.ok) return ppSetMsg('efi-credential-msg', data.error || 'Falha ao registrar webhook.', 'err');
+        await loadEfiSettings();
+        ppSetMsg('efi-credential-msg', 'Webhook registrado na Efí.', 'ok');
+    } catch { ppSetMsg('efi-credential-msg', 'Falha de conexão.', 'err'); }
+}
+async function removeEfiCredentials() {
+    if (!confirm('Remover as credenciais do Efí Bank?')) return;
+    try {
+        const res = await admFetch(`${ADM_CFG.paymentsBase}/admin/efi-settings`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ remove_credentials: true })
+        });
+        const data = await res.json();
+        if (!res.ok) return ppSetMsg('efi-credential-msg', data.error || 'Falha ao remover.', 'err');
+        document.getElementById('efi-client-id').value = '';
+        document.getElementById('efi-client-secret').value = '';
+        document.getElementById('efi-pix-key').value = '';
+        await loadEfiSettings();
+        ppSetMsg('efi-credential-msg', 'Credenciais da Efí removidas.', 'ok');
+    } catch { ppSetMsg('efi-credential-msg', 'Falha de conexão.', 'err'); }
 }
 // Total (valor base com a taxa embutida) das configurações: p = 'mp' (Pix) ou 'ext' (PayPal)
 function recalcSettingsTotal(p) {
