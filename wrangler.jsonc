@@ -19,5 +19,11 @@
       "database_name": "sports-archive-db",
       "database_id": "63930969-5334-401f-92bb-942e3fec01ab"
     }
+  ],
+  "mtls_certificates": [
+    {
+      "binding": "EFI_CERT",
+      "certificate_id": "f874525b-07e5-46d6-bb81-8a4a0a0e5f77"
+    }
   ]
 }
