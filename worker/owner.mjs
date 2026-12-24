@@ -1041,7 +1041,7 @@ async function efiAdmin(r,env,path,method){
   pix_key_configured:!!cred.pix_key,
   webhook_configured:!!secret,
   webhook_registered:!!v.webhook_registered,
-  webhook_url:secret?efiWebhookUrl(r,secret):new URL(r.url).origin+efiWebhookPath+'?ignorar='
+  webhook_url:secret?new URL(r.url).origin+efiWebhookPath+'?token=••••••&ignorar=':new URL(r.url).origin+efiWebhookPath+'?ignorar='
  });
  if(path===PREFIX+'/admin/efi-settings'){
   if(method==='GET')return json(info(prev));
@@ -1090,7 +1090,7 @@ async function efiAdmin(r,env,path,method){
    prev.webhook_registered=true;
    await settingStatement(db,'efi',prev).run();
    cred=nextCred;
-   return json({ok:true,webhook_configured:true,webhook_registered:true,webhook_url:url,efi:res});
+   return json({ok:true,webhook_configured:true,webhook_registered:true,webhook_url:new URL(r.url).origin+efiWebhookPath+'?token=••••••&ignorar=',efi:res});
   }catch(e){return error(e?.message||'Não foi possível registrar o webhook na Efí.',502);}
  }
  return null;
