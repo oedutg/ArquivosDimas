@@ -1,5 +1,5 @@
 // Separate visitor identities. Never grant administrative privileges from a supplied email.
-const HOST='arquivosdimas.ribeiroarthurdimas.workers.dev';
+const HOSTS=['arquivosdimas.ribeiroarthurdimas.workers.dev','arquivos.arthurdimas.com.br'];
 const SITEKEY='0x4AAAAAAG9HT0F8aUfffn7P';
 const enc=new TextEncoder(), now=()=>Math.floor(Date.now()/1000);
 const hex=v=>Array.from(new Uint8Array(v),b=>b.toString(16).padStart(2,'0')).join('');
@@ -21,7 +21,7 @@ async function limit(db,key,max,window=900){
 }
 async function captcha(r,env,token,action){
  if(typeof token!=='string'||!token||token.length>2048)return 'token';
- if(new URL(r.url).hostname!==HOST)return 'host';
+ if(!HOSTS.includes(new URL(r.url).hostname))return 'host';
  const q=new URLSearchParams({secret:env.TURNSTILE_SECRET.trim(),response:token,idempotency_key:crypto.randomUUID()});
  let v;
  try{
@@ -35,7 +35,7 @@ async function captcha(r,env,token,action){
   if(codes.includes('timeout-or-duplicate'))return 'expired';
   return 'token';
  }
- if(v.hostname!==HOST)return 'host';
+ if(!HOSTS.includes(v.hostname))return 'host';
  if(v.action!==action)return 'action';
  try{
   const used=await env.DB.prepare('INSERT OR IGNORE INTO owner_login_challenges(nonce_hash,expires_at) VALUES(?,?)').bind(await digest('captcha:'+token),now()+600).run();
