@@ -133,7 +133,7 @@ const CardAdapters = {
             dateText: Utils.formatMotorDateRange(item.start_date, item.end_date),
             body: {
                 type: 'event',
-                flag: item.competition?.country_name ? item.competition?.country_flag : '',
+                flag: (() => { const ec = String(item.event_country || item.events?.find(e => e?.event_country)?.event_country || item.sources?.find(s => s?.event_country)?.event_country || '').trim(); if (ec) { if (/^https?:\/\//i.test(ec)) return ec; const sl = ec.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); if (sl) return `city_flag/${sl}.svg`; } return item.competition?.country_name ? item.competition?.country_flag : ''; })(),
                 flagAlt: item.competition?.country_name,
                 title: LanguageManager.translateText(item.competition?.phase) || 'N/A'
             },
@@ -231,7 +231,7 @@ const CardBodies = {
         const b = vm.body;
         return `
             <div class="motor-phase-section">
-                ${b.flag ? `<img src="${b.flag}" alt="${Utils.escapeHtml(b.flagAlt || '')}" class="country-flag" onerror="this.style.display='none'">` : ''}
+                ${b.flag ? `<img src="${Utils.escapeHtml(b.flag)}" alt="" referrerpolicy="no-referrer" style="height:18px;width:auto;vertical-align:middle;margin-right:8px;border-radius:2px" onerror="this.remove()">` : ''}
                 <div class="motor-phase-name entity-title">${b.title}</div>
             </div>`;
     },
