@@ -230,7 +230,7 @@ function motorEventDetail(evt, index) {
         html: `<article class="event-detail" aria-live="polite">
             <header class="event-detail-head">
                 <h3 class="event-detail-title">${Utils.escapeHtml(title)}</h3>
-                ${date ? `<span class="event-detail-date">${Utils.escapeHtml(date)}</span>` : ''}
+                ${date ? `<span class="event-detail-date">${Utils.escapeHtml(date)}</span>` : ''}${typeof evt.available === 'boolean' ? `<span class="event-detail-date">${Utils.escapeHtml(evt.available ? 'Disponível no acervo' : 'Indisponível no acervo')}</span>` : ''}
             </header>
             ${imageHtml}${broadcast}${file}${eventNotes(evt.additional_info)}
         </article>`,
