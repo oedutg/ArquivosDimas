@@ -14,7 +14,8 @@ const APIService = {
         const url = new URL(CONFIG.API_URLS[CONFIG.currentSport]);
         url.searchParams.append('max_items', itemsPerPage);
         url.searchParams.append('page', page);
-
+        const q = document.getElementById('searchInput')?.value?.trim() || '';
+        if (q) url.searchParams.append('q', q);        
         return this._fetchJson(url.toString());
     },
 
