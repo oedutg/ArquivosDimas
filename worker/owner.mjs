@@ -1044,8 +1044,8 @@ async function efiAdmin(r,env,path,method){
    const nextCred={...cred,webhook_secret:secret};
    const mode=efiModes.includes(prev.mode)?prev.mode:'sandbox';
    const url=new URL(r.url).origin+PREFIX+'/webhooks/efi?token='+encodeURIComponent(secret);
-   const res=await efiRegisterWebhook(env,nextCred,mode,url);
    await (await encryptedPaymentStatement(env,'efi',nextCred)).run();
+   const res=await efiRegisterWebhook(env,nextCred,mode,url);
    return json({ok:true,webhook_configured:true,efi:res});
   }catch(e){return error(e?.message||'Não foi possível registrar o webhook na Efí.',502);}
  }
