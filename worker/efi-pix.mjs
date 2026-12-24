@@ -9,12 +9,19 @@ export const efiBase = mode => EFI_BASES[mode] || EFI_BASES.live;
 export const efiTxidValid = v => typeof v === 'string' && /^[a-zA-Z0-9]{26,35}$/.test(v);
 export const efiTxid = () => crypto.randomUUID().replace(/-/g, '');
 
-function ensureCert(env) {
-  if (!env?.EFI_CERT || typeof env.EFI_CERT.fetch !== 'function') {
-    throw new Error('Certificado mTLS EFI_CERT não configurado no Worker.');
-  }
-  return env.EFI_CERT;
-}
+export const efiProxyConfigured = env => !!(env?.EFI_PROXY_URL && env?.EFI_PROXY_SECRET);
+export const efiCertFor = (env, mode) => {
+  const specific = env?.['EFI_CERT_' + String(mode).toUpperCase()];
+  if (specific && typeof specific.fetch === 'function') return specific;
+  if (env?.EFI_CERT && typeof env.EFI_CERT.fetch === 'function') return env.EFI_CERT;
+  return null;
+};
+export const efiCertBound = env => efiProxyConfigured(env)
+  || efiModes.some(m => typeof env?.['EFI_CERT_' + m.toUpperCase()]?.fetch === 'function')
+  || typeof env?.EFI_CERT?.fetch === 'function';
+export const efiTransport = env => efiProxyConfigured(env)
+  ? 'proxy'
+  : (efiCertBound(env) ? 'mtls' : 'none');
 
 async function efiRequest(env, mode, path, options = {}) {
   const headers = {
@@ -40,7 +47,8 @@ async function efiRequest(env, mode, path, options = {}) {
       })
     });
   } else {
-    const cert = ensureCert(env);
+    const cert = efiCertFor(env, mode);
+    if (!cert) throw new Error('Certificado mTLS EFI_CERT não configurado no Worker.');
     res = await cert.fetch(efiBase(mode) + path, { ...options, headers });
   }
   const text = await res.text();
@@ -125,26 +133,30 @@ export async function efiGetCharge(env, cred, mode, txid) {
 
 export async function efiRegisterWebhook(env, cred, mode, webhookUrl) {
   if (!cred?.pix_key) throw new Error('Chave Pix da Efí não configurada.');
+  if (!/^https:\/\//i.test(String(webhookUrl))) throw new Error('A URL do webhook precisa usar HTTPS.');
   const token = await efiToken(env, cred, mode);
+  // O Cloudflare Workers não pode exigir o certificado público da Efí em requisições
+  // de entrada (mTLS de servidor). Com skip-mTLS a Efí valida apenas a entrega HTTPS
+  // e a autenticidade é garantida pelo token secreto na URL do webhook.
   return efiRequest(env, mode, '/v2/webhook/' + encodeURIComponent(cred.pix_key), {
     method: 'PUT',
     headers: {
       Authorization: 'Bearer ' + token,
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      'x-skip-mtls-checking': 'true'
     },
     body: JSON.stringify({ webhookUrl })
   });
 }
 
 export async function efiTestConnection(env, cred, mode) {
-  const hasProxy = !!(env?.EFI_PROXY_URL && env?.EFI_PROXY_SECRET);
-  const hasCert = hasProxy || !!(env?.EFI_CERT && typeof env.EFI_CERT.fetch === 'function');
-  if (!hasCert) {
-    return { ok: false, cert_bound: false, message: 'Configure EFI_PROXY_URL/EFI_PROXY_SECRET ou o binding EFI_CERT no Worker.' };
+  const transport = efiTransport(env);
+  if (transport === 'none') {
+    return { ok: false, cert_bound: false, transport, message: 'Configure EFI_PROXY_URL/EFI_PROXY_SECRET ou o binding EFI_CERT no Worker.' };
   }
   if (!cred?.client_id || !cred?.client_secret || !cred?.pix_key) {
-    return { ok: false, cert_bound: true, message: 'Preencha client_id, client_secret e pix_key da Efí.' };
+    return { ok: false, cert_bound: true, transport, message: 'Preencha client_id, client_secret e pix_key da Efí.' };
   }
   await efiToken(env, cred, mode);
-  return { ok: true, cert_bound: true, mode, pix_key_configured: true, webhook_configured: !!cred.webhook_secret };
+  return { ok: true, cert_bound: true, transport, mode, pix_key_configured: true, webhook_configured: !!cred.webhook_secret };
 }
