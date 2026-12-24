@@ -69,8 +69,8 @@ const AdminCatalog=(()=>{
   }
   logos(root);
  }
- const eventsOf=(g,meta)=>{const raw=Array.isArray(g.events)?g.events:(Array.isArray(meta.events)?meta.events:[]);return raw.map(e=>({name:e.name||e.event_type||e.title||'',date:String(e.date||e.utcDate||'').slice(0,10),station:typeof e.station==='string'?e.station:(e.station?.name||''),commentary:e.commentary||e.station?.commentary||'',origin:e.origin||e.station?.source_type||'',type:e.type||'',quality:e.quality||e.technical_details?.video_quality||'',audio:e.audio||e.technical_details?.audio_format||'',duration:e.duration||e.technical_details?.duration||'',notes:e.notes||e.additional_info||''}));};
- const eventInfoFields=[['name','Nome do evento'],['date','Data','date'],['station','Emissora'],['commentary','Narração'],['origin','Origem'],['type','Tipo'],['quality','Qualidade'],['audio','Áudio'],['duration','Duração'],['notes','Observações']];
+ const eventsOf=(g,meta)=>{const raw=Array.isArray(g.events)?g.events:(Array.isArray(meta.events)?meta.events:[]);return raw.map(e=>({name:e.name||e.event_type||e.title||'',date:String(e.date||e.utcDate||'').slice(0,10),station:typeof e.station==='string'?e.station:(e.station?.name||''),commentary:e.commentary||e.station?.commentary||'',origin:e.origin||e.station?.source_type||'',type:e.type||'',quality:e.quality||e.technical_details?.video_quality||'',audio:e.audio||e.technical_details?.audio_format||'',duration:e.duration||e.technical_details?.duration||'',bitrate:e.bitrate||e.technical_details?.video_bitrate||'',file_size:e.file_size??e.technical_details?.file_size??'',notes:e.notes||e.additional_info||'',active:e.active===true||e.active===1||e.available===true}));};
+ const eventInfoFields=[['name','Nome do evento'],['date','Data','date'],['station','Emissora'],['commentary','Narração'],['origin','Origem'],['type','Tipo'],['quality','Qualidade'],['audio','Áudio'],['duration','Duração'],['bitrate','Bitrate'],['file_size','Tamanho (bytes)','number'],['notes','Observações'],['active','Disponível no acervo','checkbox']];
  function renderMotorEvents(box,events){
   const c=group('Eventos do grupo',box,'motor-events','<strong>Eventos do grupo</strong><span class="cat-group-value">'+events.length+'</span><span class="cat-expand" aria-hidden="true">⌄</span>',true);
   note(c,'O grupo é a etapa, como o GP do Brasil. Cada evento de dentro, como Classificatória ou Corrida, tem a própria informação.');
@@ -264,7 +264,7 @@ const AdminCatalog=(()=>{
   f.onsubmit=async e=>{e.preventDefault();b.disabled=true;feedback.replaceChildren();try{
     const x=Object.fromEntries(new FormData(f));x.sport=sport;x.price_cents=price(x.price_cents);if(sport==='football')for(const k of ['home_goals','away_goals'])x[k]=x[k]===''?null:Number(x[k]);if(selected)x.external_id=selected.external_id;
     if(sport==='motor'){x.home=x.phase;}
-    if(eventRows)x.events=[...eventRows.querySelectorAll('[data-ev-block]')].map(row=>{const o={};row.querySelectorAll('[data-ev]').forEach(i=>{o[i.dataset.ev]=i.value.trim();});return o;}).filter(e=>e.name||e.date||e.station||e.notes);
+    if(eventRows)x.events=[...eventRows.querySelectorAll('[data-ev-block]')].map(row=>{const o={};row.querySelectorAll('[data-ev]').forEach(i=>{o[i.dataset.ev]=i.type==='checkbox'?i.checked:i.value.trim();});return o;}).filter(e=>e.name||e.date||e.station||e.notes);
     const d=await api('',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(x)});await open(d.id);message(sport==='motor'?'Grupo cadastrado.':'Evento cadastrado. Adicione sua fonte de vídeo.');
    }catch(e){note(feedback,e.message);if(e.existing_id){const existing=button('Abrir partida existente','btn-primary');existing.onclick=()=>open(e.existing_id);feedback.append(existing);}}finally{b.disabled=false;}
   };
