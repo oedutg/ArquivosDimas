@@ -115,7 +115,7 @@ async function sources(db,ids,priv=false){
 }
 async function listing(db,p,priv=false,history=false,sport='football',historyDay=''){
  const page=Math.max(1,Math.min(10000,Number(p.get('page'))||1)),size=Math.max(1,Math.min(100,Number(p.get('max_items')||p.get('limit'))||52));
- let where=[priv?'1=1':'EXISTS (SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id)'],a=[];
+ let where=[priv?'1=1':"(g.sport='motor' OR EXISTS (SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id))"],a=[];
  const chosen=priv?(p.get('sport')||'all'):sport;if(chosen!=='all'){if(!archiveSports.includes(chosen))return {success:true,data:[],total_files:0,total_size:0,total_duration:0,pagination:{current_page:1,total_pages:1,items_per_page:size,total_items:0}};where.push('g.sport=?');a.push(chosen);}
  const q=safe(p.get('q')||p.get('search'),150);
  if(q){where.push("(g.home||' '||g.away||' '||g.competition||' '||g.date||' '||g.id LIKE ? OR EXISTS(SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id AND (s.station LIKE ? OR s.id LIKE ? OR s.public_id=CAST(? AS INTEGER))))");a.push('%'+q+'%','%'+q+'%','%'+q+'%',/^\d+$/.test(q)?q:'0');}
@@ -135,7 +135,7 @@ async function get(db,id,priv=false){
  const g=await db.prepare('SELECT * FROM owner_catalog_games WHERE id=? OR id=(SELECT game_id FROM owner_catalog_sources WHERE id=? OR public_id=?)').bind(id,id,numeric).first();
  if(!g)return null;
  const ss=await sources(db,[g.id],priv);
- if(!priv&&!ss.length)return null;
+ if(!priv&&g.sport!=='motor'&&!ss.length)return null;
  return {g,ss,selected:ss.find(x=>x.id===id||(numeric!==null&&Number(x.public_id)===numeric))};
 }
 export async function catalogPublic(r,env,path,method){
@@ -198,7 +198,7 @@ function parseEvents(v){
   if(!event_type)return {error:'Informe o nome de cada evento do grupo.'};
   if(date&&!validDate(date))return {error:'Data de evento inválida.'};
   let file_size=raw.file_size;if(file_size===''||file_size==null)file_size=null;else{file_size=Number(file_size);if(!Number.isSafeInteger(file_size)||file_size<0)return {error:'Tamanho inválido.'};}
-  events.push({event_type,date,station:safe(raw.station,120),origin:safe(raw.origin,80),commentary:safe(raw.commentary,200),type:safe(raw.type,80),quality:safe(raw.quality,40),audio:safe(raw.audio,40),duration:safe(raw.duration,20),bitrate:safe(raw.bitrate,20),file_size,notes:safe(raw.notes,1000)});
+  events.push({event_type,date,station:safe(raw.station,120),origin:safe(raw.origin,80),commentary:safe(raw.commentary,200),type:safe(raw.type,80),quality:safe(raw.quality,40),audio:safe(raw.audio,40),duration:safe(raw.duration,20),bitrate:safe(raw.bitrate,20),file_size,notes:safe(raw.notes,1000),active:raw.active===true||raw.active===1});
  }
  return {events};
 }
