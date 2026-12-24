@@ -375,8 +375,8 @@ const providerIdValid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(x);
 const paymentPaid=o=>o.payment?.status==='approved'&&o.payment.live===true;
 const releasedOrder=o=>!!o.paymentAccessGranted||!!o.externalPayment||paymentPaid(o);
 async function hasOpenPayment(db,provider,mode){
- const q="SELECT id FROM owner_orders WHERE json_extract(data,'$.payment.provider')=? AND json_extract(data,'$.payment.status') IN ('creating','pending')"+(mode?" AND json_extract(data,'$.payment.mode')=?":"")+" LIMIT 1";
- return !!await db.prepare(q).bind(...(mode?[provider,mode]:[provider])).first();
+ const efi=provider==='efi',q="SELECT id FROM owner_orders WHERE json_extract(data,'$.payment.provider')=? AND json_extract(data,'$.payment.status') IN ('creating','pending')"+(mode?" AND json_extract(data,'$.payment.mode')=?":"")+(efi?" AND (json_extract(data,'$.payment.expiresAt') IS NULL OR json_extract(data,'$.payment.expiresAt')>=?)":"")+" LIMIT 1";
+ return !!await db.prepare(q).bind(provider,...(mode?[mode]:[]),...(efi?[new Date().toISOString()]:[])).first();
 }
 const activePayment=p=>p&&['creating','pending','approved','test_approved'].includes(p.status);
 const paymentHost=m=>m==='sandbox'?'https://api-m.sandbox.paypal.com':'https://api-m.paypal.com';
