@@ -95,7 +95,7 @@ function customLogo(v){
  return u;
 }
 const stationLogo=(s,m)=>m.source_logo_overrides?.[s.id]||(norm(s.station)==='fanatiz'?'/channel_logos/fanatiz.svg':'')||m.station_logos?.[norm(s.station)+(norm(s.station)==='sportv'&&/4k/i.test(s.quality||'')?'4k':'')]||m.station_logos?.[norm(s.station)]||'';
-function source(s,m={}){return {id:s.id,public_id:s.public_id??null,available:!!s.active,station:{name:s.station,logo:stationLogo(s,m),origem:s.origin,source_type:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio,video_bitrate:s.bitrate??''};}
+function source(s,m={}){return {id:s.id,public_id:s.public_id??null,available:!!s.active,station:{name:s.station,logo:stationLogo(s,m),origem:s.origin,source_type:s.origin,commentary:s.commentary,narracao:s.commentary},video_quality:s.quality,audio_format:s.audio,video_bitrate:s.bitrate??'',event_name:m.source_events?.[s.id]?.name||'',event_date:m.source_events?.[s.id]?.date||'',event_country:m.source_events?.[s.id]?.country||''};}
 function item(g,ss,selected,detail=false){
  const m=metadata(g),s=selected||ss.find(s=>s.active)||ss[0]||{}, info=detail?(m.details||{}):{};
  const city=m.location_override?.city||m.location?.city||m.details?.venue?.city||'', region=m.location_override?.region||m.location?.region||m.details?.venue?.region||'';
@@ -336,7 +336,7 @@ export async function catalogAdmin(r,env,path,method){
    await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_logo_overrides:{[old.id]:logo}}),f.g.id).run();
   }else if(k==='price_cents'){
    if(!validPrice(v))return err('Informe um valor em centavos maior que zero ou deixe vazio.');
-   await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_prices:{[old.id]:v}}),f.g.id).run();
+   await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_prices:{[old.id]:v}}),f.g.id).run();}else if(['event_name','event_date','event_country'].includes(k)){const val=safe(v,k==='event_date'?10:300);if(k==='event_date'&&val&&!validDate(val))return err('Data de evento inválida.');await db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_events:{[old.id]:{[k.slice(6)]:val||''}}}),f.g.id).run();
   }else{
    if(!['station','origin','commentary','quality','audio','duration','file_size','bitrate','notes','storage','active','private_url'].includes(k))return err('Campo inválido.');
    let val=safe(v,k==='private_url'?2000:k==='notes'?1000:300);
@@ -364,7 +364,7 @@ export async function catalogAdmin(r,env,path,method){
   const insert=db.prepare('INSERT INTO owner_catalog_sources(id,game_id,station,origin,commentary,quality,audio,duration,file_size,bitrate,notes,storage,active,private_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET station=excluded.station,origin=excluded.origin,commentary=excluded.commentary,quality=excluded.quality,audio=excluded.audio,duration=excluded.duration,file_size=excluded.file_size,bitrate=excluded.bitrate,notes=excluded.notes,storage=excluded.storage,active=excluded.active,private_url=excluded.private_url').bind(id,f.g.id,safe(x.station),safe(x.origin),safe(x.commentary),safe(x.quality),safe(x.audio),safe(x.duration),bytes,safe(x.bitrate),safe(x.notes,1000),safe(x.storage),x.active===true?1:0,link);
   const statements=[insert];
   if(stationLogoValue!==undefined||(old&&norm(old.station)!==norm(x.station)))statements.push(db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_logo_overrides:{[id]:stationLogoValue??null}}),f.g.id));
-  if('price_cents' in x)statements.push(db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_prices:{[id]:x.price_cents}}),f.g.id));
+  if('price_cents' in x)statements.push(db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_prices:{[id]:x.price_cents}}),f.g.id));const eName=safe(x.event_name,300),eDate=safe(x.event_date,10),eCountry=safe(x.event_country,300);if(eDate&&!validDate(eDate))return err('Data de evento inválida.');if(eName||eDate||eCountry)statements.push(db.prepare('UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id=?').bind(JSON.stringify({source_events:{[id]:{name:eName,date:eDate,country:eCountry}}}),f.g.id));
   await db.batch(statements);
   await logChange(db,f.g,old?'modified':'added',safe(x.station));
   return json({ok:true,id});
