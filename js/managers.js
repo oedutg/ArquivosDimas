@@ -959,9 +959,21 @@ const Renderer = {
 
 // REVISADO
 const FilterManager = {
+    _lastQuery: '',
+    _timer: null,
     apply() {
-        const query = document.getElementById('searchInput').value;
-        const year = document.getElementById('yearFilter').value;
+        const query = (document.getElementById('searchInput')?.value || '').trim();
+        const year = document.getElementById('yearFilter')?.value || '';
+
+        if (query !== this._lastQuery && typeof App !== 'undefined' && typeof App.loadData === 'function') {
+            this._lastQuery = query;
+            clearTimeout(this._timer);
+            this._timer = setTimeout(() => {
+                AppState.currentPage = 1;
+                App.loadData();
+            }, 300);
+            return;
+        }
         
         AppState.filteredMatches = AppState.matches.filter(match => {
             const matchesQuery = Utils.matchesSearch(match, query);
