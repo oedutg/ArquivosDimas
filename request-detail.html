@@ -176,7 +176,7 @@ function methodRow(o) {
     return `
     <div class="rd-method">
         <span class="rd-k">${t('requestPaymentMethod')}</span>
-        <span class="rd-method-val">${methodLogo(key)}</span>
+        <span class="rd-method-val">${key === 'pix' ? methodLogo(key).replace(/(>[^<]*)\bPix\b/, '$1' + (_lastOrder?.pixProvider === 'efi' || o.payment?.provider === 'efi' ? 'Pix · Efí Bank' : 'Pix · Mercado Pago')) : methodLogo(key)}</span>
     </div>`;
 }
 
@@ -364,7 +364,7 @@ function paymentFigures(o) {
         return (A.showValues && due) ? { total: parseFloat(due.amount), currency: due.currency, feePct: o.externalFeePercent || 0, discount: disc(due.discount) ?? null } : null;
     }
     const v = o.valueEffective;
-    return ((A.showValues || A.paid) && v && v.method === 'mercadopago' && o.platformFeePercent != null)
+    return ((A.showValues || A.paid) && v && ['mercadopago', 'efi'].includes(v.method) && o.platformFeePercent != null)
         ? { total: parseFloat(v.amount), currency: v.currency || 'BRL', feePct: o.platformFeePercent, discount: disc(v.discount ?? o.paymentDiscount) } : null;
 }
 
