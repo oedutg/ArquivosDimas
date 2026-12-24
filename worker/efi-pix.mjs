@@ -18,7 +18,12 @@ function ensureCert(env) {
 
 async function efiRequest(env, mode, path, options = {}) {
   const cert = ensureCert(env);
-  const res = await cert.fetch(efiBase(mode) + path, options);
+  const headers = {
+    Accept: 'application/json',
+    'User-Agent': 'ArquivosDimas/1.0',
+    ...(options.headers || {})
+  };
+  const res = await cert.fetch(efiBase(mode) + path, { ...options, headers });
   const text = await res.text();
   let data = null;
   if (text) {
