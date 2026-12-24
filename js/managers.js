@@ -372,7 +372,7 @@ const SourcePicker = {
                 <ul class="source-picker-list" id="sourcePickerList">
                     ${sources.map(src => {
                         const name = src.station?.name || `#${src.id}`;
-                        const br = (src.video_bitrate != null && !Utils.isBlank(src.video_bitrate)) ? (/mbps/i.test(String(src.video_bitrate)) ? String(src.video_bitrate) : src.video_bitrate + ' Mbps') : ''; const meta = [src.public_id!=null?'ID '+src.public_id:'', Utils.sourceType(src.station), src.video_quality, src.audio_format, br, src.station?.commentary, src.available === false ? 'Indisponível' : ''].filter(v => !Utils.isBlank(v)).map(esc).join(' · ');
+                        const brRaw = src.video_bitrate != null && !Utils.isBlank(src.video_bitrate) ? String(src.video_bitrate).trim() : ''; const brNum = brRaw ? parseFloat(brRaw.replace(/,/g, '.').replace(/[^\d.-]/g, '')) : NaN; const br = brRaw ? (Number.isFinite(brNum) ? `${Number(brNum.toFixed(2))} Mbps` : (/mbps/i.test(brRaw) ? brRaw : `${brRaw} Mbps`)) : ''; const meta = [src.public_id!=null?'ID '+src.public_id:'', Utils.sourceType(src.station), src.video_quality, src.audio_format, br, src.station?.commentary, src.available === false ? 'Indisponível' : ''].filter(v => !Utils.isBlank(v)).map(esc).join(' · ');
                         return `<li><button type="button" class="source-picker-item" data-source-id="${esc(src.public_id ?? src.id)}">
                             <span class="source-picker-logo">${src.station?.logo
                                 ? `<img src="${esc(src.station.logo)}" alt="" class="broadcaster-logo no-filter" onerror="this.style.display='none'">`
@@ -540,7 +540,7 @@ const ModalAdapters = {
             { label: 'ID',          value: item.id },
             { label: 'quality',     value: tech.video_quality },
             { label: 'audioFormat', value: LanguageManager.translateText(tech.audio_format || '2.0') },
-            { label: 'bitrate',     value: (tech.video_bitrate ? tech.video_bitrate + ' Mbps' : '') },
+            { label: 'bitrate',     value: (() => { const r = tech.video_bitrate != null && !Utils.isBlank(tech.video_bitrate) ? String(tech.video_bitrate).trim() : ''; if (!r) return ''; const n = parseFloat(r.replace(/,/g, '.').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? `${Number(n.toFixed(2))} Mbps` : (/mbps/i.test(r) ? r : `${r} Mbps`); })() },
             { label: 'duration',    value: tech.duration },
             { label: 'fileSize',    value: Utils.formatSize(tech.file_size) },
         ]);
