@@ -976,7 +976,7 @@ const FilterManager = {
         }
         
         AppState.filteredMatches = AppState.matches.filter(match => {
-            const matchesQuery = Utils.matchesSearch(match, query);
+            const matchesQuery = true; // a API já filtra por ?q= no acervo inteiro
             let matchesYear = true;
             
             if (year) {
