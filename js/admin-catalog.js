@@ -190,7 +190,7 @@ const AdminCatalog=(()=>{
   i.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();ok.click();}if(e.key==='Escape')cancel.click();});
  }
  function form(s,meta,isNew=false){
-  const c=isNew?card('Nova fonte',$('cat-sources')):group('', $('cat-sources'),'source:'+s.id,sourceSummary(s,meta)),motorFields=game?.sport==='motor'?[['event_name','Nome do evento','text','Classificatória, Corrida…'],['event_date','Data do evento','date',''],['event_country','País / bandeira','text','Brasil, Mônaco, Itália…']]:[];
+  const c=isNew?card('Nova fonte',$('cat-sources')):group('', $('cat-sources'),'source:'+s.id,sourceSummary(s,meta)),motorFields=game?.sport==='motor'?[['event_name','Nome do evento','text','Classificatória, Corrida…'],['event_date','Data do evento','date',''],['event_country','País / bandeira','text','Brasil ou https://.../bandeira.svg']]:[];
   if(!isNew){
    field(c,'ID público',s.public_id,'number',v=>save('/sources',{id:s.id,field:'public_id',value:Number(v)}));
    note(c,'ID independente da planilha, da data e da API. Não altera pedidos existentes.');
