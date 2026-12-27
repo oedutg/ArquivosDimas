@@ -1,15 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>https://archive.limaalef.com/</loc>
-    <lastmod>2025-11-24</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>1.0</priority>
-  </url>
-  <url>
-    <loc>https://archive.limaalef.com/watch</loc>
-    <lastmod>2025-01-24</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
+  <url><loc>https://arthurdimas.com.br/</loc></url>
+  <url><loc>https://arthurdimas.com.br/about</loc></url>
+  <url><loc>https://arthurdimas.com.br/changelog</loc></url>
+  <url><loc>https://arthurdimas.com.br/collection</loc></url>
+  <url><loc>https://arthurdimas.com.br/teams</loc></url>
+  <url><loc>https://arthurdimas.com.br/competitions</loc></url>
+  <url><loc>https://arthurdimas.com.br/commentators</loc></url>
 </urlset>
