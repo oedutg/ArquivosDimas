@@ -11,7 +11,8 @@
     ]
   },
   "vars": {
-    "GOOGLE_CLIENT_ID": "51260657140-1c3d9fo0f3agmd1lbuvqae42h6kqujhg.apps.googleusercontent.com"
+    "GOOGLE_CLIENT_ID": "51260657140-1c3d9fo0f3agmd1lbuvqae42h6kqujhg.apps.googleusercontent.com",
+    "TG_NOTIFY_URL": "https://notify.arthurdimas.com.br"
   },
   "d1_databases": [
     {
