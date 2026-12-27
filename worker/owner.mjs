@@ -197,6 +197,7 @@ async function publicOrders(r,env,path,method){
  if(path===PREFIX+'/orders'&&method==='POST'){
   let o;try{o=buildOrder(await body(r),s);o.items=await catalogOrderItems(env,o.items);}catch(e){return error(e.message,400);}
   await db.batch([db.prepare('INSERT INTO owner_orders(id,data) VALUES(?,?)').bind(o.id,JSON.stringify(o)),db.prepare('INSERT INTO owner_order_identity(order_id,google_sub,created_at) VALUES(?,?,?)').bind(o.id,s.sub,now())]);
+  await notifyTelegram(env,{event:'new_order',order_id:o.id,customer_name:o.user?.name||'',customer_email:o.user?.email||'',items:(o.items||[]).map(it=>({public_id:it.public_id??null,title:it.title||it.name||it.label||'',station:it.station||''}))});
   return json({orderId:o.id,linksAvailable:false},201);
  }
  if(match){
@@ -931,7 +932,7 @@ async function syncEfi(env,o,cob){
  const isApproved=cob.status==='CONCLUIDA';
  const isCancelled=['REMOVIDA_PELO_USUARIO_RECEBEDOR','REMOVIDA_PELO_PSP'].includes(cob.status);
  if(p.status==='approved'&&!isCancelled&&!isApproved)return o;
- return updatePayment(env.DB,o.id,p.attempt,x=>{
+ const updated=await updatePayment(env.DB,o.id,p.attempt,x=>{
   const a=x.payment;
   if(a.status==='approved'&&!isCancelled)return false;
   if(a.status==='cancelled')return false;
@@ -946,6 +947,10 @@ async function syncEfi(env,o,cob){
   }else a.status='pending';
   if(a.status!=='pending'){delete a.pixQrBase64;delete a.pixCopyPaste;}
  });
+ if(isApproved&&p.status!=='approved'){
+  await notifyTelegram(env,{event:'payment_approved',order_id:o.id,customer_name:o.user?.name||'',customer_email:o.user?.email||'',amount:o.payment?.quote?.amount??o.paymentAmount,provider:'Efí Bank',items:(o.items||[]).map(it=>({public_id:it.public_id??null,title:it.title||it.name||it.label||'',station:it.station||''}))});
+ }
+ return updated;
 }
 async function efiWebhook(r,env,path,method){
  if(!efiWebhookPaths.includes(path))return null;
@@ -1094,6 +1099,20 @@ async function efiAdmin(r,env,path,method){
   }catch(e){return error(e?.message||'Não foi possível registrar o webhook na Efí.',502);}
  }
  return null;
+}
+
+async function notifyTelegram(env,payload){
+ const url=String(env?.TG_NOTIFY_URL||'').trim().replace(/\/+$/,'');
+ const secret=String(env?.TG_NOTIFY_SECRET||'').trim();
+ if(!url||!secret)return;
+ try{
+  await fetch(url+'/notify/order',{
+   method:'POST',
+   headers:{'Content-Type':'application/json','x-notify-secret':secret},
+   body:JSON.stringify(payload),
+   signal:AbortSignal.timeout(5000)
+  });
+ }catch(e){console.warn('TG notify failed',e?.name||'Error');}
 }
 
 export default {async fetch(request,env){
