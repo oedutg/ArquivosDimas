@@ -1,5 +1,5 @@
 // Separate visitor identities. Never grant administrative privileges from a supplied email.
-const HOSTS=['arquivosdimas.ribeiroarthurdimas.workers.dev','arquivos.arthurdimas.com.br'];
+const HOSTS=['arquivosdimas.ribeiroarthurdimas.workers.dev','arquivos.arthurdimas.com.br','arthurdimas.com.br'];
 const SITEKEY='0x4AAAAAAG9HT0F8aUfffn7P';
 const enc=new TextEncoder(), now=()=>Math.floor(Date.now()/1000);
 const hex=v=>Array.from(new Uint8Array(v),b=>b.toString(16).padStart(2,'0')).join('');
