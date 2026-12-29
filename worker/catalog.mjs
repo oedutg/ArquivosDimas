@@ -119,6 +119,14 @@ async function sources(db,ids,priv=false){
  if(!ids.length)return [];
  return rows(db,'SELECT '+(priv?'*':publicCols)+' FROM owner_catalog_sources WHERE game_id IN ('+ids.map(()=>'?').join(',')+')'+' ORDER BY id',ids);
 }
+// Sort by the catalog day, then the actual kickoff (not the game ID).
+// SQLite normalizes explicit UTC offsets; legacy timestamps without a zone are Brasília time.
+// Date-only or invalid values have no known kickoff and sort last within their day.
+function kickoffOrder(field){
+ const value="json_extract(g.metadata,'$."+field+"')";
+ return "CASE WHEN "+value+" GLOB '????-??-??[T ]??:??*' THEN julianday(CASE WHEN substr("+value+",11) GLOB '*[Zz+-]*' THEN "+value+" ELSE "+value+"||'-03:00' END) END";
+}
+const catalogOrder='g.date DESC, coalesce('+kickoffOrder('kickoff_excel')+", CASE WHEN g.sport!='motor' THEN "+kickoffOrder('kickoff_api')+' END) DESC, g.id ASC';
 async function listing(db,p,priv=false,history=false,sport='football',historyDay=''){
  const page=Math.max(1,Math.min(10000,Number(p.get('page'))||1)),size=Math.max(1,Math.min(100,Number(p.get('max_items')||p.get('limit'))||52));
  let where=[priv?'1=1':"(g.sport='motor' OR EXISTS (SELECT 1 FROM owner_catalog_sources s WHERE s.game_id=g.id))"],a=[];
@@ -131,7 +139,7 @@ async function listing(db,p,priv=false,history=false,sport='football',historyDay
  if(history){where.push("substr(g.date,6)=?");a.push((historyDay||saoPauloDate()).slice(5));}
  const clause=where.join(' AND '), total=(await db.prepare('SELECT count(*) AS n FROM owner_catalog_games g WHERE '+clause).bind(...a).first()).n;
  const stats=await db.prepare("SELECT count(*) AS total_files,coalesce(sum(s.file_size),0) AS total_size,coalesce(sum(CASE WHEN s.duration GLOB '*:*:??' THEN cast(substr(s.duration,1,instr(s.duration,':')-1) AS INTEGER)*3600+cast(substr(s.duration,-5,2) AS INTEGER)*60+cast(substr(s.duration,-2) AS INTEGER) ELSE 0 END),0) AS total_duration FROM owner_catalog_sources s JOIN owner_catalog_games g ON g.id=s.game_id WHERE "+clause).bind(...a).first();
- const games=await rows(db,'SELECT g.id,g.sport,g.date,g.home,g.away,g.competition,g.phase,g.home_goals,g.away_goals,json_remove(g.metadata,\'$.details\') AS metadata FROM owner_catalog_games g WHERE '+clause+' ORDER BY date DESC,id LIMIT ? OFFSET ?', [...a,size,(page-1)*size]);
+ const games=await rows(db,'SELECT g.id,g.sport,g.date,g.home,g.away,g.competition,g.phase,g.home_goals,g.away_goals,json_remove(g.metadata,\'$.details\') AS metadata FROM owner_catalog_games g WHERE '+clause+' ORDER BY '+catalogOrder+' LIMIT ? OFFSET ?', [...a,size,(page-1)*size]);
  const ss=await sources(db,games.map(g=>g.id),priv),group=new Map();
  for(const s of ss){if(!group.has(s.game_id))group.set(s.game_id,[]);group.get(s.game_id).push(s);}
  return {success:true,...stats,data:games.map(g=>priv?{...g,sources:group.get(g.id)||[]}:item(g,group.get(g.id)||[])),pagination:{current_page:page,total_pages:Math.max(1,Math.ceil(total/size)),items_per_page:size,total_items:total}};
