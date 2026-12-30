@@ -42,16 +42,35 @@ function statTile(value, label, highlight = false) {
     return `<div class="stat-tile${highlight ? ' stat-tile--highlight' : ''}"><div class="stat-tile-value">${value}</div><div class="stat-tile-label">${label}</div></div>`;
 }
 
-// Progresso do pedido (Recebido → Em análise → Pronto). Etapas concluídas usam o accent.
+// Acompanhamento para o cliente. Não altera os estados administrativos nem libera downloads.
+function orderProgress(o, now = Date.now()) {
+    if (o.status === 'expired') return { step: -1, kind: 'off', label: 'requestStatusExpired' };
+    if (o.status === 'cancelled') return { step: -1, kind: 'error', label: 'requestStatusCancelled' };
+    const access = o.access || {};
+    if (!access.paid) {
+        if (o.payment?.status === 'cancelled') return { step: 0, kind: 'error', label: 'requestPaymentCancelled' };
+        if (o.payment?.status === 'test_approved') return { step: 0, kind: 'info', label: 'requestProgressTestPayment' };
+        return { step: 0, kind: 'waiting', label: 'requestPaymentWaiting' };
+    }
+    const items = Array.isArray(o.items) ? o.items : [];
+    const available = access.showLinks ? items.filter(item => {
+        const link = item.link;
+        return link?.proxyUrl && !link.disabled && (!link.expiresAt || Date.parse(link.expiresAt) > now);
+    }).length : 0;
+    if (items.length && available === items.length) return { step: 3, kind: 'success', label: 'requestProgressAvailable' };
+    if (available > 0) return { step: 1, kind: 'info', label: 'requestProgressPartial' };
+    return { step: 1, kind: 'info', label: 'requestProgressPreparing' };
+}
+
 function stepsHtml(o) {
-    if (o.status === 'expired' || o.status === 'cancelled') return '';
-    const steps = [t('requestProgressReceived'), t('requestProgressAnalysis'), t('requestProgressReady')];
-    const idx = { pending:0, processing:1, ready:2, completed:3 }[o.status] ?? 0;
-    return `<ol class="stepper">${steps.map((label, i) => {
+    const { step: idx } = orderProgress(o);
+    if (idx < 0) return '';
+    const steps = [t('requestProgressPayment'), t('requestProgressPreparation'), t('requestProgressAvailable')];
+    return `<ol class="stepper" aria-label="${uiEscape(t('requestOrderStatus'))}">${steps.map((label, i) => {
         const cls = i < idx ? 'done' : (i === idx ? 'active' : 'todo');
-        return `<li class="stepper-step ${cls}">
+        return `<li class="stepper-step ${cls}"${i === idx ? ' aria-current="step"' : ''}>
             <span class="stepper-dot">${i < idx ? icon('check', 12) : ''}</span>
-            <span class="stepper-label">${label}</span>
+            <span class="stepper-label">${uiEscape(label)}</span>
         </li>`;
     }).join('')}</ol>`;
 }

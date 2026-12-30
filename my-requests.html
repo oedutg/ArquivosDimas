@@ -66,11 +66,11 @@
 <div id="footer"></div>
 
 <script src="js/config.js?v=3"></script>
-<script src="js/translation.js?v=3"></script>
+<script src="js/translation.js?v=progress1"></script>
 <script src="js/utils.js"></script>
     <script src="js/auth.js?v=5"></script>
 <script src="js/api_service.js"></script>
-<script src="js/ui-components.js"></script>
+<script src="js/ui-components.js?v=progress1"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
 <script>
 
@@ -220,7 +220,7 @@ function paymentSummaryHtml(o) {
 function buildOrderCard(o) {
     const now   = new Date();
     const dt    = new Date(o.createdAt).toLocaleString(loc(), { dateStyle:'long', timeStyle:'short' });
-    const items = o.itemCount || 0;
+    const items = o.itemCount ?? o.items?.length ?? 0;
     const A     = o.access || {};
 
     const sub = [
@@ -229,6 +229,7 @@ function buildOrderCard(o) {
     ].filter(Boolean).join(' · ');
 
     const steps = stepsHtml(o);
+    const progress = orderProgress(o);
 
     return `
     <article class="rq-order" id="order-${esc(o.id)}">
@@ -238,7 +239,7 @@ function buildOrderCard(o) {
                 <span class="rq-sub">${sub}</span>
             </div>
             <div class="rq-head-side">
-                ${pill(STATUS_KIND[o.status] || 'off', statusPtBR(o.status))}
+                ${pill(progress.kind, t(progress.label))}
                 <span class="rq-chevron">${icon('chevron', 18)}</span>
             </div>
         </div>

@@ -71,11 +71,11 @@
     <div id="footer"></div>
 
     <script src="js/config.js?v=3"></script>
-    <script src="js/translation.js?v=payment1"></script>
+    <script src="js/translation.js?v=progress1"></script>
     <script src="js/utils.js"></script>
     <script src="js/auth.js?v=5"></script>
     <script src="js/api_service.js"></script>
-    <script src="js/ui-components.js"></script>
+    <script src="js/ui-components.js?v=progress1"></script>
     <script src="https://accounts.google.com/gsi/client" async></script>
     <script>
 const RD_CFG = {
@@ -194,13 +194,13 @@ function buildOrderDetail(o) {
     const dt    = new Date(o.createdAt).toLocaleString(loc(), { dateStyle:'long', timeStyle:'short' });
     const items = o.items || [];
     const A     = o.access || {};   // regras de exibição vindas do servidor (links / pagamento / valores)
+    const progress = orderProgress(o);
 
     // Pagamento: pílula de situação (só quando há cobrança relevante)
     let payPill = '';
     if (o.status !== 'cancelled') {
         if (A.paid)                                  payPill = pill('success',   t('requestPaymentApproved'));
-        else if (o.payment?.status === 'cancelled')  payPill = pill('error',  t('requestPaymentCancelled'));
-        else if (A.showPayment)                      payPill = pill('waiting', t('requestPaymentWaiting'));
+        else if (progress.step === 0)                payPill = pill(progress.kind, t(progress.label));
     }
 
     // ── Resumo de valores (mesmo formato para Pix e PayPal, pago ou não) ───
@@ -319,13 +319,14 @@ function buildOrderDetail(o) {
             <section class="rd-block rd-details">
                 ${kv(t('requestID'), `<span>${esc(o.id)}</span><button type="button" class="icon-button" id="rd-copy-id" onclick="copyOrderId()" aria-label="${t('requestCopied')}">${icon('copy', 15)}</button>`)}
                 ${kv(t('date'), dt)}
-                ${kv(t('requestStatusLabel'), pill(STATUS_KIND[o.status] || 'off', statusPtBR(o.status)))}
+                ${progress.step < 0 ? kv(t('requestStatusLabel'), pill(progress.kind, t(progress.label))) : ''}
                 ${payPill ? kv(t('requestPaymentLabel'), payPill) : ''}
             </section>
 
             ${(o.status !== 'expired' && o.status !== 'cancelled') ? `<section class="rd-block">
                 <h2 class="block-title" data-i18n="requestOrderStatus">${t('requestOrderStatus')}</h2>
                 ${stepsHtml(o)}
+                ${progress.step > 0 ? kv(t('requestProgressSituation'), pill(progress.kind, t(progress.label))) : ''}
             </section>` : ''}
 
             <section class="rd-block">
