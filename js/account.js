@@ -1,35 +1,143 @@
 (() => {
  const $=id=>document.getElementById(id),session=Auth.site,base='/api/owner/site/account';
- const status=message=>{$('account-status').textContent=message;};
- const auth=$('account-auth'),main=$('account-main'),profile=$('account-profile'),link=$('account-link-form'),password=$('account-password');
- let account;
+ const auth=$('account-auth'),main=$('account-main'),content=$('account-content'),loading=$('account-loading');
+ const profile=$('account-profile'),link=$('account-link-form'),password=$('account-password');
+ const notices=$('account-status'),editValue=$('account-edit-value');
+ const ns='http://www.w3.org/2000/svg';
+ const fields={
+  name:{label:'Nome',type:'text',autocomplete:'name',max:120,required:true},
+  phone:{label:'WhatsApp / telefone',type:'tel',autocomplete:'tel',max:40},
+  telegram:{label:'Telegram',type:'text',autocomplete:'off',max:100,placeholder:'@usuario'},
+  country:{label:'País',type:'text',autocomplete:'country-name',max:80}
+ };
+ let account=null,editKey=null,proofGeneration=0;
+ function status(message,error=false){notices.hidden=!message;notices.textContent=message;notices.classList.toggle('is-error',error);}
+ function dialogStatus(dialog,message,error=false){const el=dialog.querySelector('.account-dialog-status');el.textContent=message;el.classList.toggle('is-error',error);}
+ function icon(name,extra=''){
+  const svg=document.createElementNS(ns,'svg'),use=document.createElementNS(ns,'use');
+  svg.setAttribute('class','account-icon'+(extra?' '+extra:''));svg.setAttribute('aria-hidden','true');use.setAttribute('href','#ac-'+name);svg.append(use);return svg;
+ }
+ function span(cls,text){const e=document.createElement('span');e.className=cls;if(text!==undefined)e.textContent=text;return e;}
  async function request(path='',method='GET',data){
   const res=await session.fetch(base+path,{method,headers:{'Content-Type':'application/json'},...(data===undefined?{}:{body:JSON.stringify(data)})});
   const out=await res.json();if(!res.ok)throw Error(out.error||'Não foi possível concluir.');return out;
  }
- function render(a){
-  account=a;
-  for(const key of ['name','phone','telegram','country'])profile.elements.namedItem(key).value=a[key]||'';
-  $('account-email').textContent=a.email+(a.email_verified?' · Verificado':' · Não verificado');
-  $('account-email-note').textContent=a.email_verified?'O e-mail principal foi confirmado pelo Google.':'Para confirmar o e-mail principal, vincule sua conta Google. A confirmação por código de e-mail ainda não está disponível.';
-  $('account-identities').replaceChildren();
-  for(const i of a.identities){const row=document.createElement('div');row.className='account-identity';const label=document.createElement('strong');label.textContent=i.provider==='google'?'Google':'E-mail e senha';const text=document.createElement('span');text.textContent=i.email;row.append(label,text);$('account-identities').append(row);}
-  const manual=a.identities.find(i=>i.provider==='manual');
-  $('account-email-update').hidden=!a.identities.some(i=>i.provider==='google');password.hidden=!manual;$('account-link').hidden=a.identities.length!==1;
-  if(manual)link.elements.email.value=manual.email;
+ function providerRow(provider,identity){
+  const google=provider==='google',title=google?'Google':'E-mail e senha';
+  const row=document.createElement(identity?'div':'button');row.className='account-row'+(identity?'':' account-link-add');
+  if(!identity){row.type='button';row.addEventListener('click',openLink);}
+  const mark=span('account-icon-box'+(google?' account-provider-google':''));mark.append(icon(google?'google':'mail'));
+  const copy=span('account-row-copy');copy.append(span('account-row-title',title),span('account-row-value',identity?identity.email:'Vincular conta'));
+  const result=icon(identity?'check':'plus',identity?'account-linked':'account-chevron');
+  if(identity){result.setAttribute('aria-hidden','true');const sr=span('account-provider-state','Vinculada');copy.append(sr);}
+  row.append(mark,copy,result);return row;
  }
- async function show(){auth.style.display='none';main.hidden=false;try{render((await request()).account);document.dispatchEvent(new Event('authchange'));}catch(e){status(e.message);}}
- const login=()=>session.login({onSuccess:show,onError:message=>{const p=auth.querySelector('p');p.textContent=message;}});
+ function avatar(a){
+  $('account-initials').textContent=(a.name||a.email||'?').trim().split(/\s+/).slice(0,2).map(v=>Array.from(v)[0]).join('').toUpperCase()||'?';
+  const pic=$('account-picture');pic.hidden=true;pic.removeAttribute('src');
+  // Only display Google-hosted pictures from the authenticated session; never accept arbitrary URL.
+  try{const url=new URL(session.user?.picture||'');if(session.user?.provider==='google'&&url.protocol==='https:'&&(url.hostname==='googleusercontent.com'||url.hostname.endsWith('.googleusercontent.com'))){pic.onload=()=>{pic.hidden=false;};pic.onerror=()=>{pic.hidden=true;};pic.src=url.href;}}catch{}
+ }
+ function render(a){
+  if(!a||!Array.isArray(a.identities))throw Error('Não foi possível carregar a conta.');
+  account=a;avatar(a);$('account-name').textContent=a.name||a.email||'Minha conta';$('account-hero-email').textContent=a.email||'';
+  $('account-verified').hidden=false;$('account-verified').classList.toggle('unverified',!a.email_verified);
+  $('account-verified').firstElementChild.replaceWith(icon(a.email_verified?'check':'alert'));
+  $('account-verified-text').textContent=a.email_verified?'E-mail verificado':'E-mail não verificado';
+  $('account-name-value').textContent=a.name||'Adicionar nome';
+  $('account-email').textContent=a.email||'Não informado';
+  $('account-phone').textContent=a.phone||'Adicionar telefone';
+  $('account-telegram').textContent=a.telegram||'Adicionar usuário';
+  $('account-country').textContent=a.country||'Adicionar país';
+  $('account-email-detail').textContent=a.email+(a.email_verified?' · Verificado':' · Não verificado');
+  const google=a.identities.find(i=>i.provider==='google'),manual=a.identities.find(i=>i.provider==='manual');
+  $('account-email-note').textContent=google?'Confirme novamente a conta Google vinculada para atualizar o e-mail principal. O endereço do login por senha não será alterado.':'Vincule sua conta Google para confirmar o e-mail principal. A confirmação por código de e-mail ainda não está disponível.';
+  $('account-email-update').hidden=!google;
+  $('account-password-open').hidden=!manual;
+  const rows=$('account-identities');rows.replaceChildren();
+  for(const provider of ['google','manual']){
+   const identity=a.identities.find(i=>i.provider===provider);
+   if(identity||a.identities.length===1)rows.append(providerRow(provider,identity));
+  }
+  content.hidden=false;loading.hidden=true;
+ }
+ function openDialog(id){
+  const dialog=$(id);if(dialog.open)return dialog;dialogStatus(dialog,'');dialog.showModal();return dialog;
+ }
+ function closeDialog(dialog){if(dialog.open)dialog.close();}
+ function openLink(){
+  if(!account)return;
+  link.reset();const manual=account.identities.find(i=>i.provider==='manual');link.elements.email.value=manual?.email||'';openDialog('account-link-dialog');
+ }
+ function openEmail(){
+  if(!account)return;
+  openDialog('account-email-dialog');
+ }
+ function busy(dialog,active){
+  dialog.dataset.busy=active?'true':'false';
+  dialog.querySelectorAll('button,input').forEach(el=>{if(active){el.dataset.wasDisabled=el.disabled?'1':'0';el.disabled=true;}else if(el.dataset.wasDisabled!==undefined){el.disabled=el.dataset.wasDisabled==='1';delete el.dataset.wasDisabled;}});
+ }
+ async function action(dialog,fn){
+  if(dialog.dataset.busy==='true')return;
+  busy(dialog,true);dialogStatus(dialog,'Aguarde...');
+  try{await fn();}catch(e){dialogStatus(dialog,e.message,true);}finally{busy(dialog,false);}
+ }
+ for(const dialog of document.querySelectorAll('.account-dialog')){
+  dialog.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>{if(dialog.dataset.busy!=='true')closeDialog(dialog);}));
+  dialog.addEventListener('cancel',e=>{if(dialog.dataset.busy==='true')e.preventDefault();});
+  dialog.addEventListener('close',()=>{proofGeneration++;dialogStatus(dialog,'');dialog.querySelectorAll('input[type="password"]').forEach(input=>input.value='');dialog.querySelectorAll('.account-google-host').forEach(host=>host.replaceChildren());});
+ }
+ document.querySelectorAll('[data-edit]').forEach(button=>button.addEventListener('click',()=>{
+  if(!account)return;const key=button.dataset.edit;if(key==='email'){openEmail();return;}
+  const field=fields[key];if(!field)return;editKey=key;
+  $('account-edit-dialog-title').textContent='Editar '+field.label.toLowerCase();$('account-edit-label').textContent=field.label;
+  editValue.type=field.type;editValue.autocomplete=field.autocomplete;editValue.maxLength=field.max;editValue.required=!!field.required;editValue.placeholder=field.placeholder||'';editValue.value=account[key]||'';
+  openDialog('account-edit-dialog');editValue.focus();
+ }));
+ profile.onsubmit=e=>{
+  e.preventDefault();const dialog=$('account-edit-dialog');if(!account||!fields[editKey])return;
+  const data=Object.fromEntries(Object.keys(fields).map(key=>[key,account[key]||'']));data[editKey]=editValue.value;
+  void action(dialog,async()=>{render((await request('','PUT',data)).account);closeDialog(dialog);status('Informações atualizadas.');});
+ };
+ async function startProof(dialog,hostId,callback){
+  const generation=++proofGeneration,container=$(hostId),host=document.createElement('div');container.replaceChildren(host);
+  await session.linkGoogle(host,async proof=>{
+   if(!dialog.open||generation!==proofGeneration||dialog.dataset.busy==='true')return;
+   proofGeneration++;container.replaceChildren();
+   await action(dialog,()=>callback(proof));
+  });
+  if(dialog.open&&generation===proofGeneration)dialogStatus(dialog,'Confirme sua conta Google para concluir.');
+ }
+ link.onsubmit=e=>{
+  e.preventDefault();const dialog=$('account-link-dialog');
+  void action(dialog,()=>startProof(dialog,'account-google-link',async proof=>{
+   if(!link.elements.email.value.trim()||!link.elements.password.value)throw Error('Preencha o e-mail e a senha da conta.');
+   // Read password only when the Google proof arrives; clear it before sending.
+   const data={email:link.elements.email.value,password:link.elements.password.value};link.elements.password.value='';
+   render((await request('/link','POST',{...data,...proof})).account);closeDialog(dialog);status('Contas vinculadas. Seus pedidos estão reunidos.');
+  }));
+ };
+ $('account-email-update').onclick=()=>{
+  const dialog=$('account-email-dialog');
+  void action(dialog,()=>startProof(dialog,'account-email-google',async proof=>{
+   render((await request('/email','POST',proof)).account);closeDialog(dialog);status('E-mail Google confirmado e atualizado.');
+  }));
+ };
+ $('account-password-open').onclick=()=>{password.reset();openDialog('account-password-dialog');};
+ password.onsubmit=e=>{
+  e.preventDefault();const dialog=$('account-password-dialog'),data=Object.fromEntries(new FormData(password));
+  if(data.password!==data.confirm){dialogStatus(dialog,'As senhas não coincidem.',true);return;}
+  password.reset();void action(dialog,async()=>{await request('/password','POST',data);closeDialog(dialog);status('Senha alterada. Outras sessões foram encerradas.');});
+ };
+ $('account-revoke').onclick=()=>openDialog('account-sessions-dialog');
+ $('account-revoke-confirm').onclick=()=>{const dialog=$('account-sessions-dialog');void action(dialog,async()=>{await request('/sessions/revoke','POST',{});closeDialog(dialog);status('Outras sessões encerradas.');});};
+ $('account-logout').onclick=()=>{const button=$('account-logout');button.disabled=true;void session.logout(()=>location.reload()).finally(()=>{button.disabled=false;});};
+ async function show(){
+  auth.hidden=true;main.hidden=false;loading.hidden=false;content.hidden=true;status('');
+  try{render((await request()).account);document.dispatchEvent(new Event('authchange'));}
+  catch(e){loading.hidden=true;status(e.message,true);}
+ }
+ const login=()=>session.login({onSuccess:show,onError:message=>{auth.querySelector('p').textContent=message;}});
  $('account-login-google').onclick=login;
- if(session.restore())void show();else void login();
- profile.onsubmit=async e=>{e.preventDefault();try{render((await request('','PUT',Object.fromEntries(new FormData(profile)))).account);status('Informações atualizadas.');}catch(e){status(e.message);}};
- link.onsubmit=async e=>{e.preventDefault();try{
-  await session.linkGoogle($('account-google-link'),async proof=>{
-   const data=Object.fromEntries(new FormData(link));link.elements.password.value='';$('account-google-link').replaceChildren();
-   try{render((await request('/link','POST',{...data,...proof})).account);status('Contas vinculadas. Seus pedidos estão reunidos.');}catch(e){status(e.message);}
-  });status('Confirme sua conta Google para concluir.');
- }catch(e){status(e.message);}};
- $('account-email-update').onclick=async()=>{try{await session.linkGoogle($('account-email-google'),async proof=>{ $('account-email-google').replaceChildren();try{render((await request('/email','POST',proof)).account);status('E-mail Google confirmado e atualizado.');}catch(e){status(e.message);}});status('Confirme sua conta Google vinculada.');}catch(e){status(e.message);}};
- password.onsubmit=async e=>{e.preventDefault();const data=Object.fromEntries(new FormData(password));password.reset();try{await request('/password','POST',data);status('Senha alterada. Outras sessões foram encerradas.');}catch(e){status(e.message);}};
- $('account-revoke').onclick=async ()=>{if(!confirm('Encerrar todas as outras sessões desta conta?'))return;try{await request('/sessions/revoke','POST',{});status('Outras sessões encerradas.');}catch(e){status(e.message);}};
+ if(session.restore())void show();else{auth.hidden=false;void login();}
 })();
