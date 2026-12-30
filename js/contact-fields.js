@@ -42,10 +42,10 @@
   const groupId='contact-list-'+(++serial);list.id=groupId;list.setAttribute('role','listbox');list.hidden=true;
   input.id='contact-input-'+serial;input.type='search';input.autocomplete='off';input.placeholder=dial?'Pesquisar país ou DDI':'Pesquisar país';input.setAttribute('aria-label',label);input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls',groupId);input.setAttribute('aria-expanded','false');
   wrapper.append(input,list);
-  let current=find(value),legacy=current?'':String(value||''),filtered=[],active=-1;
+  let current=find(value),legacy=current?'':String(value||''),filtered=[],active=-1,tap=null;
   const text=c=>dial?c.name+' ('+c.dial+')':c.name;
   function select(c,notify=true){current=c;legacy='';input.value=c?text(c):'';hide();if(notify)onChange(c);}
-  function hide(){list.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');active=-1;}
+  function hide(){tap=null;list.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');active=-1;}
   function activate(i){
    if(!filtered.length)return;active=Math.max(0,Math.min(filtered.length-1,i));
    for(const [index,opt] of Array.from(list.children).entries())opt.classList.toggle('active',index===active);
@@ -55,9 +55,34 @@
    filtered=search(query,dial);list.replaceChildren();active=-1;
    if(!filtered.length)list.append(node('div','contact-no-results','Nenhum país encontrado.'));
    for(const [i,c] of filtered.entries()){
-    const row=node('div','contact-option');row.id=groupId+'-'+i;row.setAttribute('role','option');row.setAttribute('aria-selected',String(current?.iso===c.iso));
+    const row=node('button','contact-option');row.type='button';row.tabIndex=-1;row.id=groupId+'-'+i;row.setAttribute('role','option');row.setAttribute('aria-selected',String(current?.iso===c.iso));
     row.append(node('span','contact-option-name',c.name));if(dial)row.append(node('span','contact-option-dial',c.dial));
-    row.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')e.preventDefault();});row.addEventListener('click',()=>{select(c);input.focus();hide();});list.append(row);
+    // Keep the search input focused during the gesture. A synthesized mobile click
+    // can be lost when the keyboard closes and the dialog moves. Select on a
+    // completed tap instead, never on a scroll or cancelled pointer.
+    row.addEventListener('pointerdown',e=>{
+     if(e.button!==undefined&&e.button!==0)return;
+     e.preventDefault();
+     tap={id:e.pointerId,row,x:e.clientX,y:e.clientY,moved:false};
+    });
+    row.addEventListener('pointermove',e=>{
+     if(tap?.id===e.pointerId&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>12)tap.moved=true;
+    });
+    row.addEventListener('pointerup',e=>{
+     if(tap?.id!==e.pointerId)return;
+     if(tap.row!==row){tap=null;return;}
+     const moved=tap.moved||Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>12;
+     tap=null;
+     if(moved||list.hidden)return;
+     e.preventDefault();select(c);
+    });
+    row.addEventListener('pointercancel',()=>{tap=null;});
+    row.addEventListener('click',e=>{
+     // Keyboard/assistive-technology activation and legacy mouse fallback.
+     if(list.hidden)return;
+     if(e.detail===0||!('PointerEvent' in root)){select(c);}
+    });
+    list.append(row);
    }
    list.hidden=false;input.setAttribute('aria-expanded','true');input.removeAttribute('aria-activedescendant');
   }
@@ -70,7 +95,9 @@
    if(e.key==='Enter'&&!list.hidden){e.preventDefault();if(active>=0)select(filtered[active]);else if(filtered.length===1)select(filtered[0]);}
    if(e.key==='Escape'&&!list.hidden){e.preventDefault();e.stopPropagation();input.value=current?text(current):legacy;hide();}
   });
-  let pointerInList=false;list.addEventListener('pointerdown',()=>{pointerInList=true;});list.addEventListener('pointerup',()=>{setTimeout(()=>{pointerInList=false;},0);});list.addEventListener('pointercancel',()=>{pointerInList=false;});wrapper.addEventListener('focusout',e=>{if(!wrapper.contains(e.relatedTarget)&&!pointerInList)hide();});
+  wrapper.addEventListener('focusout',e=>{
+   if(!wrapper.contains(e.relatedTarget)&&!tap)hide();
+  });
   function resolved(){
    const raw=input.value.trim();if(!raw){if(dial)throw Error('Selecione o país do telefone.');return null;}
    if(current&&raw===text(current))return current;

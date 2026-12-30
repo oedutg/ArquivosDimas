@@ -8,9 +8,9 @@ const Auth = (() => {
  async function contactFieldsReady(){
   if(window.ContactFields)return window.ContactFields;
   return contactFieldsPromise ||= (async()=>{
-   if(!document.querySelector('link[href*="contact-fields.css"]')){const css=document.createElement('link');css.rel='stylesheet';css.href='/css/contact-fields.css?v=1';document.head.append(css);}
+   if(!document.querySelector('link[href*="contact-fields.css"]')){const css=document.createElement('link');css.rel='stylesheet';css.href='/css/contact-fields.css?v=2';document.head.append(css);}
    if(!window.libphonenumber)await import('/js/vendor/libphonenumber/libphonenumber-min.js?v=1.13.19');
-   await import('/js/contact-fields.js?v=1');
+   await import('/js/contact-fields.js?v=2');
    return window.ContactFields;
   })().catch(err=>{contactFieldsPromise=null;throw err;});
  }
