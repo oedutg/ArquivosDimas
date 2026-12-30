@@ -8,7 +8,7 @@ assert.equal(new Set(ids).size,ids.length,'unique HTML IDs');
 for(const [,id] of source.matchAll(/\$\('([^']+)'\)/g))assert.ok(ids.includes(id),'missing '+id);
 for(const [,id] of html.matchAll(/\b(?:for|aria-labelledby)="([^"]+)"/g))assert.ok(ids.includes(id),'missing label '+id);
 for(const [,id] of html.matchAll(/href="#([^"]+)"/g))assert.ok(ids.includes(id),'missing icon '+id);
-assert.ok(html.includes('account.css?v=2')&&html.includes('account.js?v=3'));
+assert.ok(html.includes('account.css?v=2')&&html.includes('account.js?v=4'));
 assert.ok(css.includes('@media(max-width:340px)')&&css.includes('@media(min-width:680px)'));
 assert.ok(css.includes('var(--bg-primary)')&&css.includes('var(--text-primary)'));
 assert.ok(!html.includes('http://')||html.includes('http://www.w3.org/2000/svg'));
@@ -35,7 +35,7 @@ const sample={
  id:'test-account',name:'Pessoa Teste',email:'teste@example.com',email_verified:1,phone:'',telegram:'',country:'Brasil',
  identities:[{provider:'google',email:'teste@example.com'}]
 };
-async function fixture(initial=sample,logged=true){
+async function fixture(initial=sample,logged=true,microsoft=true){
  let a=structuredClone(initial);const map=Object.fromEntries(ids.map(id=>[id,new Element()]));
  const $=id=>map[id],calls=[],proofs=[];let reloaded=false;let fail=null;
  $('account-verified').append(new Element('svg'),$('account-verified-text'));
@@ -53,6 +53,8 @@ async function fixture(initial=sample,logged=true){
  const session={
   user:{provider:a.identities[0].provider,picture:''},
   restore:()=>logged,
+  providers:async()=>({microsoft}),
+  startMicrosoft:async mode=>{calls.push(['microsoft',mode]);},
   login:async()=>{calls.push(['login']);},
   logout:async cb=>{calls.push(['logout']);cb();},
   linkGoogle:async(host,callback)=>{proofs.push(callback);},
@@ -66,7 +68,7 @@ async function fixture(initial=sample,logged=true){
  };
  const document={getElementById:$,querySelectorAll:sel=>sel==='.account-dialog'?dialogs:sel==='[data-edit]'?buttons:[],createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),dispatchEvent(){}};
  class FormData{constructor(form){this.data=Object.entries(form.elements).filter(([,el])=>!el.disabled).map(([k,el])=>[k,el.value]);}*[Symbol.iterator](){yield* this.data;}}
- vm.runInNewContext(source,{ContactFields,Auth:{site:session},document,URL,Response,FormData,Event:class{},location:{reload:()=>{reloaded=true;}}});
+ vm.runInNewContext(source,{ContactFields,Auth:{site:session},document,URL,Response,FormData,Event:class{},location:{href:'https://arquivos.arthurdimas.com.br/account.html',reload:()=>{reloaded=true;}}});
  await tick();await tick();
  return {map,$,calls,proofs,f,p,buttons,failNext:msg=>{fail=msg;},wasReloaded:()=>reloaded,setContact:v=>{contactValue=v;}};
 }
@@ -74,7 +76,8 @@ const c=await fixture();
 assert.equal(c.$('account-name').textContent,sample.name);
 assert.equal(c.$('account-initials').textContent,'PT');
 assert.equal(c.$('account-verified-text').textContent,'E-mail verificado');
-assert.equal(c.$('account-identities').children.length,2);
+assert.equal(c.$('account-identities').children.length,3);
+c.$('account-identities').children[1].emit('click');await tick();assert.deepEqual(c.calls.at(-1),['microsoft','link']);
 assert.equal(c.$('account-password-open').hidden,true);
 c.buttons.find(x=>x.dataset.edit==='phone').emit('click');
 assert.ok(c.$('account-edit-dialog').open);c.setContact('+5582999999999');
@@ -85,7 +88,7 @@ c.buttons.find(x=>x.dataset.edit==='country').emit('click');c.setContact('Portug
 c.buttons.find(x=>x.dataset.edit==='name').emit('click');c.$('account-edit-value').value='Nome editado';c.failNext('Erro simulado');
 c.$('account-profile').onsubmit(event);await tick();await tick();
 assert.equal(c.$('account-edit-dialog').status.textContent,'Erro simulado');assert.ok(c.$('account-edit-dialog').open);c.$('account-edit-dialog').close();
-c.$('account-identities').children[1].emit('click');assert.ok(c.$('account-link-dialog').open);
+c.$('account-identities').children[2].emit('click');assert.ok(c.$('account-link-dialog').open);
 c.f.elements.email.value='outra@example.com';c.f.elements.password.value='senhaTeste';
 c.f.onsubmit(event);await tick();await tick();
 await c.proofs.at(-1)({nonce:'fake',credential:'fake'});await tick();
@@ -103,5 +106,6 @@ assert.equal(m.$('account-password-open').hidden,false);assert.equal(m.$('accoun
 assert.equal(m.$('account-verified-text').textContent,'E-mail não verificado');
 m.$('account-identities').children[0].emit('click');m.f.elements.password.value='senhaTeste';m.f.onsubmit(event);await tick();await tick();m.$('account-link-dialog').close();
 const count=m.calls.length;await m.proofs.at(-1)({nonce:'fake',credential:'fake'});assert.equal(m.calls.length,count,'closed dialog must reject late proof');
+const withoutMicrosoft=await fixture(sample,true,false);assert.equal(withoutMicrosoft.$('account-identities').children.length,2);
 const visitor=await fixture(sample,false);assert.equal(visitor.$('account-auth').hidden,false);assert.equal(visitor.calls[0][0],'login');
 console.log('PASS: account UI DOM simulation, profile edit, validation error, OAuth link/email, late callback, password, sessions, logout and visitor states.');
