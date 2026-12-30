@@ -44,13 +44,38 @@ export async function customerRoutes(r,env,path,method,ctx){
   await db.batch([db.prepare('DELETE FROM owner_login_challenges WHERE expires_at<=?').bind(now()),db.prepare('INSERT INTO owner_login_challenges(nonce_hash,expires_at) VALUES(?,?)').bind(await ctx.digest('account:'+s.tokenHash+':'+nonce),now()+600)]);
   return json({clientId:env.GOOGLE_CLIENT_ID,nonce});
  }
- if([base+'/link',base+'/email'].includes(path)&&method==='POST'){
+ if([base+'/link',base+'/email',base+'/link-google'].includes(path)&&method==='POST'){
   if(typeof input.nonce!=='string'||!/^[a-f0-9]{64}$/.test(input.nonce))return fail('Confirmação Google inválida.');
   const hash=await ctx.digest('account:'+s.tokenHash+':'+input.nonce);
   if(!await db.prepare('SELECT nonce_hash FROM owner_login_challenges WHERE nonce_hash=? AND expires_at>?').bind(hash,now()).first())return fail('Confirmação expirada.',403);
   let claims;try{claims=await ctx.google(input.credential,env,input.nonce);}catch{return fail('Não foi possível confirmar a conta Google.',403);}
   if(s.user.provider==='google'&&claims.sub!==s.sub)return fail('Confirme a conta Google usada nesta sessão.',403);
   const used=await db.prepare('DELETE FROM owner_login_challenges WHERE nonce_hash=? AND expires_at>?').bind(hash,now()).run();if(!used.meta.changes)return fail('Confirmação já utilizada.',403);
+  if(path===base+'/link-google'){
+   if(s.user.provider!=='microsoft')return fail('Use uma sessão Microsoft para este vínculo.',403);
+   const email=claims.email.toLowerCase();
+   const target=await db.prepare('SELECT account_id FROM owner_customer_identities WHERE subject=?').bind(claims.sub).first();
+   if(target?.account_id===id)return json({account:await accountView(db,id)});
+   try{
+    if(!target){
+     const results=await db.batch([
+      db.prepare("INSERT INTO owner_customer_identities(subject,account_id,provider,email) SELECT ?,id,'google',? FROM owner_customer_accounts WHERE id=? AND blocked=0").bind(claims.sub,email,id),
+      db.prepare("UPDATE owner_customer_accounts SET email=?,email_verified=1 WHERE id=? AND EXISTS(SELECT 1 FROM owner_customer_identities WHERE subject=? AND account_id=?)").bind(email,id,claims.sub,id)
+     ]);
+     if(!results[0].meta.changes)return fail('Conta indisponível.',403);
+     return json({account:await accountView(db,id)});
+    }
+    const dest=target.account_id;
+    const results=await db.batch([
+     db.prepare("UPDATE owner_customer_identities SET account_id=? WHERE account_id=? AND EXISTS(SELECT 1 FROM owner_customer_accounts WHERE id=? AND blocked=0) AND EXISTS(SELECT 1 FROM owner_customer_accounts WHERE id=? AND blocked=0) AND NOT EXISTS(SELECT 1 FROM owner_customer_identities WHERE account_id=? AND provider='google')").bind(dest,id,id,dest,id),
+     db.prepare("UPDATE owner_customer_accounts SET phone=CASE WHEN phone='' THEN ? ELSE phone END,telegram=CASE WHEN telegram='' THEN ? ELSE telegram END,country=CASE WHEN country='' THEN ? ELSE country END WHERE id=? AND EXISTS(SELECT 1 FROM owner_customer_identities WHERE subject=? AND account_id=?)").bind(s.account.phone,s.account.telegram,s.account.country,dest,s.sub,dest),
+     db.prepare('DELETE FROM owner_site_sessions WHERE google_sub IN (SELECT subject FROM owner_customer_identities WHERE account_id=?) AND token_hash<>? AND EXISTS(SELECT 1 FROM owner_customer_identities WHERE subject=? AND account_id=?)').bind(dest,s.tokenHash,s.sub,dest),
+     db.prepare('DELETE FROM owner_customer_accounts WHERE id=? AND NOT EXISTS(SELECT 1 FROM owner_customer_identities WHERE account_id=?)').bind(id,id)
+    ]);
+    if(!results[0].meta.changes)return fail('Conta Google já vinculada ou indisponível.',409);
+    return json({account:await accountView(db,dest)});
+   }catch{return fail('Conta Google já vinculada ou indisponível.',409);}
+  }
   if(path===base+'/email'){
    const linked=await db.prepare("SELECT subject FROM owner_customer_identities WHERE account_id=? AND provider='google'").bind(id).first();
    if(!linked||claims.sub!==linked.subject)return fail('Confirme a conta Google já vinculada.',403);
@@ -61,6 +86,7 @@ export async function customerRoutes(r,env,path,method,ctx){
    ]);
    return json({account:await accountView(db,id)});
   }
+  if(!['google','manual'].includes(s.user.provider))return fail('Use uma sessão Google ou e-mail e senha para este vínculo.',403);
   const manual=await verifyManual(r,env,input.email,input.password);if(!manual)return fail('E-mail ou senha inválidos, ou limite de tentativas atingido.',403);
   const manualSub='manual:'+manual.id;
   if(s.user.provider==='manual'&&manualSub!==s.sub)return fail('Confirme a conta manual usada nesta sessão.',403);
@@ -71,10 +97,10 @@ export async function customerRoutes(r,env,path,method,ctx){
   // All identity changes are atomic. UNIQUE(account_id,provider) rejects conflicting links.
   try{
    await db.batch([
-    db.prepare("UPDATE owner_customer_identities SET account_id=? WHERE subject=? AND account_id=? AND EXISTS(SELECT 1 FROM owner_customer_accounts WHERE id=? AND blocked=0) AND EXISTS(SELECT 1 FROM owner_customer_accounts WHERE id=? AND blocked=0) AND NOT EXISTS(SELECT 1 FROM owner_customer_identities WHERE account_id=? AND provider='google')").bind(g.id,manualSub,m.id,m.id,g.id,m.id),
+    db.prepare("UPDATE owner_customer_identities SET account_id=? WHERE account_id=? AND EXISTS(SELECT 1 FROM owner_customer_accounts WHERE id=? AND blocked=0) AND EXISTS(SELECT 1 FROM owner_customer_accounts WHERE id=? AND blocked=0) AND NOT EXISTS(SELECT 1 FROM owner_customer_identities WHERE account_id=? AND provider='google')").bind(g.id,m.id,m.id,g.id,m.id),
     db.prepare("UPDATE owner_customer_accounts SET email=?,email_verified=1,phone=CASE WHEN phone='' THEN ? ELSE phone END,telegram=CASE WHEN telegram='' THEN ? ELSE telegram END,country=CASE WHEN country='' THEN ? ELSE country END WHERE id=? AND EXISTS(SELECT 1 FROM owner_customer_identities WHERE subject=? AND account_id=?)").bind(claims.email.toLowerCase(),m.phone,m.telegram,m.country,g.id,manualSub,g.id),
     db.prepare('UPDATE owner_customer_identities SET email=? WHERE subject=? AND account_id=? AND EXISTS(SELECT 1 FROM owner_customer_identities WHERE subject=? AND account_id=?)').bind(claims.email.toLowerCase(),claims.sub,g.id,manualSub,g.id),
-    db.prepare('DELETE FROM owner_site_sessions WHERE google_sub IN (?,?) AND token_hash<>? AND EXISTS(SELECT 1 FROM owner_customer_identities WHERE subject=? AND account_id=?)').bind(manualSub,claims.sub,s.tokenHash,manualSub,g.id),
+    db.prepare('DELETE FROM owner_site_sessions WHERE google_sub IN (SELECT subject FROM owner_customer_identities WHERE account_id=?) AND token_hash<>? AND EXISTS(SELECT 1 FROM owner_customer_identities WHERE subject=? AND account_id=?)').bind(g.id,s.tokenHash,manualSub,g.id),
     db.prepare('DELETE FROM owner_customer_accounts WHERE id=? AND NOT EXISTS(SELECT 1 FROM owner_customer_identities WHERE account_id=?)').bind(m.id,m.id)
    ]);
   }catch{return fail('Uma das contas já está vinculada a outra identidade.',409);}

@@ -23,9 +23,19 @@ const Auth = (() => {
  }
  async function renderProviders(button,onSuccess,onError){
   try{
-   const cfg=await (providersPromise ||= request('/site/providers').catch(()=>{providersPromise=null;return {};}));if(!cfg.manual||!cfg.sitekey||!button.isConnected||button.parentElement.querySelector('.site-extra-providers'))return;
+   const cfg=await (providersPromise ||= request('/site/providers').catch(()=>{providersPromise=null;return {};}));if((!cfg.microsoft&&(!cfg.manual||!cfg.sitekey))||!button.isConnected||button.parentElement.querySelector('.site-extra-providers'))return;
    const wrap=document.createElement('div');wrap.className='site-extra-providers';wrap.style.cssText='display:grid;gap:12px;max-width:380px;width:100%;margin:12px auto 0;text-align:left;box-sizing:border-box';
-   const open=document.createElement('button');open.type='button';open.className='om-oauth-btn om-google';open.style.cssText='width:100%;justify-content:center;min-height:44px;margin:0';open.textContent='Entrar com e-mail e senha';wrap.append(open);button.after(wrap);
+   button.after(wrap);
+   if(cfg.microsoft){
+    const ms=document.createElement('button');ms.type='button';ms.className='om-oauth-btn om-google';
+    ms.style.cssText='width:100%;min-height:44px;justify-content:center;margin:0;gap:10px';
+    const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('width','22');icon.setAttribute('height','22');icon.setAttribute('aria-hidden','true');
+    [[0,0,'#f25022'],[13,0,'#7fba00'],[0,13,'#00a4ef'],[13,13,'#ffb900']].forEach(([x,y,fill])=>{const r=document.createElementNS(icon.namespaceURI,'rect');for(const [k,v] of Object.entries({x,y,fill,width:11,height:11}))r.setAttribute(k,v);icon.append(r);});
+    ms.append(icon,document.createTextNode('Entrar com Microsoft'));wrap.append(ms);
+    ms.onclick=async()=>{ms.disabled=true;try{await site.startMicrosoft('login');}catch(e){ms.disabled=false;(onError||notify)(e.message);}};
+   }
+   if(!cfg.manual||!cfg.sitekey)return;
+   const open=document.createElement('button');open.type='button';open.className='om-oauth-btn om-google';open.style.cssText='width:100%;justify-content:center;min-height:44px;margin:0';open.textContent='Entrar com e-mail e senha';wrap.append(open);
    let widget=null,mode='login',generation=0,busy=false,token='',form;
    function removeWidget(){if(widget!==null){try{window.turnstile?.remove(widget);}catch{}widget=null;}token='';}
    function labelField(label,name,type,autocomplete,min=0,required=true,max=120){const l=document.createElement('label');l.style.cssText='display:grid;gap:5px;font-size:.85rem;font-weight:500;min-width:0';l.textContent=label;const i=document.createElement('input');i.name=name;i.type=type;i.autocomplete=autocomplete;i.required=required;if(min)i.minLength=min;i.maxLength=type==='password'?128:type==='email'?254:max;i.style.cssText='box-sizing:border-box;width:100%;min-width:0;min-height:44px;border-radius:9px;border:1px solid rgba(128,128,128,.36);background:rgba(128,128,128,.12);color:inherit;padding:10px 12px;font:inherit';l.append(i);form.append(l);return i;}
@@ -92,6 +102,12 @@ const Auth = (() => {
   throw Error('O login do Google não carregou. Tente novamente.');
  }
  const site={
+  async providers(){return providersPromise ||= request('/site/providers').catch(()=>{providersPromise=null;return {};});},
+  async startMicrosoft(mode='login'){
+   const data=await request('/site/microsoft/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode,next:location.pathname+location.search+location.hash})});
+   const url=new URL(data.url);if(url.origin!=='https://login.microsoftonline.com')throw Error('Destino de login inválido.');
+   location.assign(url.href);
+  },
   async linkGoogle(host,callback){
    const [cfg]=await Promise.all([request('/site/account/google-challenge',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),googleReady()]);
    host.replaceChildren();

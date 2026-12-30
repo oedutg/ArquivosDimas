@@ -10,7 +10,7 @@
   telegram:{label:'Telegram',type:'text',autocomplete:'off',max:100,placeholder:'@usuario'},
   country:{label:'País',type:'text',autocomplete:'country-name',max:80}
  };
- let account=null,editKey=null,contactEditor=null,proofGeneration=0;
+ let microsoftEnabled=false,account=null,editKey=null,contactEditor=null,proofGeneration=0;
  function status(message,error=false){notices.hidden=!message;notices.textContent=message;notices.classList.toggle('is-error',error);}
  function dialogStatus(dialog,message,error=false){const el=dialog.querySelector('.account-dialog-status');el.textContent=message;el.classList.toggle('is-error',error);}
  function icon(name,extra=''){
@@ -23,10 +23,13 @@
   const out=await res.json();if(!res.ok)throw Error(out.error||'Não foi possível concluir.');return out;
  }
  function providerRow(provider,identity){
-  const google=provider==='google',title=google?'Google':'E-mail e senha';
+  const google=provider==='google',ms=provider==='microsoft',title=google?'Google':ms?'Microsoft':'E-mail e senha';
   const row=document.createElement(identity?'div':'button');row.className='account-row'+(identity?'':' account-link-add');
-  if(!identity){row.type='button';row.addEventListener('click',openLink);}
-  const mark=span('account-icon-box'+(google?' account-provider-google':''));mark.append(icon(google?'google':'mail'));
+  if(!identity){row.type='button';row.addEventListener('click',ms?async()=>{row.disabled=true;try{await session.startMicrosoft('link');}catch(e){row.disabled=false;status(e.message,true);}}:google&&session.user?.provider==='microsoft'?openGoogleLink:openLink);}
+  const mark=span('account-icon-box'+(google?' account-provider-google':''));if(ms){
+   const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','account-icon');svg.setAttribute('aria-hidden','true');
+   for(const [x,y,fill] of [[0,0,'#f25022'],[13,0,'#7fba00'],[0,13,'#00a4ef'],[13,13,'#ffb900']]){const r=document.createElementNS(ns,'rect');for(const [k,v] of Object.entries({x,y,fill,width:11,height:11}))r.setAttribute(k,v);svg.append(r);}mark.append(svg);
+  }else mark.append(icon(google?'google':'mail'));
   const copy=span('account-row-copy');copy.append(span('account-row-title',title),span('account-row-value',identity?identity.email:'Vincular conta'));
   const result=icon(identity?'check':'plus',identity?'account-linked':'account-chevron');
   if(identity){result.setAttribute('aria-hidden','true');const sr=span('account-provider-state','Vinculada');copy.append(sr);}
@@ -51,13 +54,13 @@
   $('account-country').textContent=a.country||'Adicionar país';
   $('account-email-detail').textContent=a.email+(a.email_verified?' · Verificado':' · Não verificado');
   const google=a.identities.find(i=>i.provider==='google'),manual=a.identities.find(i=>i.provider==='manual');
-  $('account-email-note').textContent=google?'Confirme novamente a conta Google vinculada para atualizar o e-mail principal. O endereço do login por senha não será alterado.':'Vincule sua conta Google para confirmar o e-mail principal. A confirmação por código de e-mail ainda não está disponível.';
+  $('account-email-note').textContent=google?'Confirme novamente a conta Google vinculada para atualizar o e-mail principal. O endereço do login por senha não será alterado.':manual?'Vincule sua conta Google para confirmar o e-mail principal. A confirmação por código de e-mail ainda não está disponível.':'Vincule uma conta Google para confirmar seu e-mail principal. O endereço Microsoft não é tratado como e-mail verificado.';
   $('account-email-update').hidden=!google;
   $('account-password-open').hidden=!manual;
   const rows=$('account-identities');rows.replaceChildren();
-  for(const provider of ['google','manual']){
+  for(const provider of ['google','microsoft','manual']){
    const identity=a.identities.find(i=>i.provider===provider);
-   if(identity||a.identities.length===1)rows.append(providerRow(provider,identity));
+   if(identity||(provider==='microsoft'?microsoftEnabled:provider==='google'?!google:!!google&&!manual))rows.append(providerRow(provider,identity));
   }
   content.hidden=false;loading.hidden=true;
  }
@@ -68,6 +71,12 @@
  function openLink(){
   if(!account)return;
   link.reset();const manual=account.identities.find(i=>i.provider==='manual');link.elements.email.value=manual?.email||'';openDialog('account-link-dialog');
+ }
+ function openGoogleLink(){
+  const dialog=openDialog('account-google-only-dialog');
+  void action(dialog,()=>startProof(dialog,'account-google-only-host',async proof=>{
+   render((await request('/link-google','POST',proof)).account);closeDialog(dialog);status('Conta Google vinculada. Seus pedidos estão reunidos.');
+  }));
  }
  function openEmail(){
   if(!account)return;
@@ -139,7 +148,7 @@
  $('account-logout').onclick=()=>{const button=$('account-logout');button.disabled=true;void session.logout(()=>location.reload()).finally(()=>{button.disabled=false;});};
  async function show(){
   auth.hidden=true;main.hidden=false;loading.hidden=false;content.hidden=true;status('');
-  try{render((await request()).account);document.dispatchEvent(new Event('authchange'));}
+  try{microsoftEnabled=!!(await session.providers()).microsoft;render((await request()).account);const u=new URL(location.href),result=u.searchParams.get('microsoft');if(result){u.searchParams.delete('microsoft');history.replaceState(null,'',u);status(result==='linked'?'Conta Microsoft vinculada. Seus pedidos estão reunidos.':'Não foi possível vincular a conta Microsoft. Tente novamente.',result!=='linked');}document.dispatchEvent(new Event('authchange'));}
   catch(e){loading.hidden=true;status(e.message,true);}
  }
  const login=()=>session.login({onSuccess:show,onError:message=>{auth.querySelector('p').textContent=message;}});

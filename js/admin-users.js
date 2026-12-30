@@ -15,7 +15,7 @@ const AdminUsers=(()=>{
   const version=++generation;status('Carregando conta...');
   try{const {account:a,orders}=await request('/detail?id='+encodeURIComponent(id));if(version!==generation)return;const root=$('users-detail');root.replaceChildren(el('h3',a.name),el('p',a.email+(a.email_verified?' · Verificado':' · Não verificado')));
    for(const [label,key] of [['WhatsApp / telefone','phone'],['Telegram','telegram'],['País','country']])root.append(el('p',label+': '+(a[key]||'Não informado')));
-   for(const i of a.identities)root.append(el('p',(i.provider==='google'?'Google':'E-mail e senha')+': '+i.email));
+   for(const i of a.identities)root.append(el('p',(i.provider==='google'?'Google':i.provider==='microsoft'?'Microsoft':'E-mail e senha')+': '+i.email));
    const block=el('button',a.blocked?'Desbloquear conta':'Bloquear conta','button');block.type='button';block.onclick=async()=>{if(!confirm(block.textContent+'?'))return;try{await request('/block',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,blocked:!a.blocked})});await load(false);await detail(id);}catch(e){status(e.message);}};root.append(block);
    const pricing=el('button','Valores por usuário','button');pricing.type='button';pricing.onclick=()=>{switchPanel('user-pricing');$('up-email').value=a.identities.find(i=>i.provider==='google')?.email||a.email;$('up-email').dispatchEvent(new Event('change'));};root.append(pricing);
    root.append(el('h3','Pedidos recentes'));for(const o of orders){const b=el('button',o.id+' · '+(o.status||'')+' · '+(o.payment||'') ,'button');b.type='button';b.style.cssText='display:block;white-space:normal;overflow-wrap:anywhere;margin:8px 0';b.onclick=()=>{switchPanel('orders');openOrder(o.id);};root.append(b);}

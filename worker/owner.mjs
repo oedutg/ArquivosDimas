@@ -1,3 +1,4 @@
+import { microsoftRoutes, microsoftAvailable } from './microsoft-auth.mjs';
 import { ensureCustomer, customerRoutes, adminCustomers } from './customer-accounts.mjs';
 import { manualRoutes, manualConfig } from './manual-auth.mjs';
 import { catalogPublic, catalogAdmin, catalogOrderItems } from './catalog.mjs';
@@ -130,14 +131,16 @@ async function siteSession(r,env){
 }
 async function siteAuth(r,env,path,method){
  const db=env.DB;
- if(path===PREFIX+'/site/providers'&&method==='GET')return json(manualConfig(env));
- const accountResponse=await customerRoutes(r,env,path,method,{session:()=>siteSession(r,env),body,random,digest,google:googleClaims});if(accountResponse)return accountResponse;
- const manual=await manualRoutes(r,env,path,method,body,async ({sub,user,details})=>{
+ if(path===PREFIX+'/site/providers'&&method==='GET')return json({...manualConfig(env),microsoft:microsoftAvailable(env)});
+ const createSession=async ({sub,user,details})=>{
   const account=await ensureCustomer(db,sub,user,details);if(!account||account.blocked)return null;
   const token=random(),expiresAt=now()+TTL;
   await db.batch([db.prepare('DELETE FROM owner_site_sessions WHERE expires_at<=?').bind(now()),db.prepare('INSERT INTO owner_site_sessions(token_hash,google_sub,profile,expires_at) VALUES(?,?,?,?)').bind(await digest(token),sub,JSON.stringify(user),expiresAt)]);
   return {data:{user,expiresAt},cookie:cookie('site_session',token,TTL)};
- });
+ };
+ const ms=await microsoftRoutes(r,env,path,method,{session:()=>siteSession(r,env),body,createSession});if(ms)return ms;
+ const accountResponse=await customerRoutes(r,env,path,method,{session:()=>siteSession(r,env),body,random,digest,google:googleClaims});if(accountResponse)return accountResponse;
+ const manual=await manualRoutes(r,env,path,method,body,createSession);
  if(manual)return manual;
  if(path===PREFIX+'/site/config'&&method==='GET'){
   const nonce=random();

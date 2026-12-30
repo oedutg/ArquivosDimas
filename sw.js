@@ -4,7 +4,7 @@
    - CSS/JS/componentes/ícones do mesmo domínio: stale-while-revalidate.
    - Requisições de outros domínios (APIs, imagens externas, Google): nunca interceptadas.
    Incremente CACHE_VERSION ao publicar mudanças no shell. */
-const CACHE_VERSION = 'sa-shell-v40';
+const CACHE_VERSION = 'sa-shell-v41';
 const SHELL = [
   '/', '/index.html', '/collection.html',
   '/css/theme.css', '/css/components.css', '/css/ui-components.css', '/css/modal.css', '/js/ui-components.js', '/css/collection.css',
@@ -36,7 +36,7 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   // Não armazenar dados de sessão, pedidos, desafios OAuth ou respostas administrativas.
   if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
-  if (/^\/(admin|my-requests|request-detail|account)(?:\.html)?(?:\/|$)/.test(url.pathname)) return;
+  if (/^\/(admin|my-requests|request-detail|account|microsoft-return)(?:\.html)?(?:\/|$)/.test(url.pathname)) return;
   if (req.headers.has('Authorization') || req.cache === 'no-store') return;
 
   if (req.mode === 'navigate') {

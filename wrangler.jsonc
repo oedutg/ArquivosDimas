@@ -11,6 +11,7 @@
     ]
   },
   "vars": {
+    "MICROSOFT_CLIENT_ID": "055219df-98a3-4415-a978-a570373ae0f5",
     "GOOGLE_CLIENT_ID": "51260657140-1c3d9fo0f3agmd1lbuvqae42h6kqujhg.apps.googleusercontent.com",
     "TG_NOTIFY_URL": "https://notify.arthurdimas.com.br"
   },
