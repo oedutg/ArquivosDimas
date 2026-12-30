@@ -78,3 +78,10 @@
 .account-credential-hint{font-size:.76rem;line-height:1.45;color:var(--text-secondary)}
 .account-credential-dialog .account-dialog-status.is-error{background:var(--bg-error);color:var(--text-error);border-radius:9px;padding:10px 12px}
 @media(max-width:496px){.account-credential-dialog{width:100%;max-width:none;margin:auto 0 0;max-height:calc(100dvh - 16px);border-radius:20px 20px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));}}
+
+/* The official Google iframe must keep its canvas transparent in dark dialogs. */
+.account-google-host,.account-google-host>div,.account-google-host iframe{color-scheme:light;background-color:transparent!important}
+
+.account-session-provider{margin:0 0 8px 5px;font-size:.78rem;color:var(--text-secondary);line-height:1.4}
+
+.account-credential-choices{display:grid;gap:10px}.account-credential-choices .account-row{border:1px solid var(--border-color);border-radius:12px;background:var(--bg-secondary)}.account-verified-email{display:grid;gap:4px;padding:10px 12px;border:1px solid var(--border-color);border-radius:9px;background:var(--bg-secondary);font-size:.86rem;overflow-wrap:anywhere}.account-verified-email span{font-size:.74rem;color:var(--text-secondary)}.account-verified-email strong{font-weight:600}

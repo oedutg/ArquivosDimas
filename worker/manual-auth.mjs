@@ -52,6 +52,26 @@ export async function verifyManual(r,env,email,password){
  const actual=await passwordHash(env,password,row?.salt||'0'.repeat(64));
  return row&&row.hash_version===1&&equal(actual,row.password_hash)?row:null;
 }
+// Add a password credential to an existing customer only after its linked Google
+// subject has been freshly verified by customerRoutes. Never create a second customer.
+export async function createManualLoginForCustomer(r,env,{accountId,googleSubject,email,password,confirm}){
+ const failure=(error,status)=>({error,status});
+ if(!manualConfig(env).manual)return failure('Login por senha ainda indisponível.',503);
+ if(typeof email!=='string'||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||typeof password!=='string'||password.length<8||password.length>128||enc.encode(password).length>512||password!==confirm)return failure('Confirme uma senha de 8 a 128 caracteres.',400);
+ const db=env.DB,ip=r.headers.get('CF-Connecting-IP')||'unknown';
+ if(!await limit(db,hex(await keyed(env,'create-password:ip:'+ip)),30)||!await limit(db,hex(await keyed(env,'create-password:account:'+accountId)),10))return failure('Muitas tentativas. Aguarde alguns minutos.',429);
+ if(await db.prepare("SELECT subject FROM owner_customer_identities WHERE account_id=? AND provider='manual'").bind(accountId).first())return failure('Esta conta já tem acesso por senha.',409);
+ if(await db.prepare('SELECT id FROM owner_site_accounts WHERE email=? COLLATE NOCASE').bind(email).first())return failure('Já existe um acesso por senha para este e-mail. Escolha Vincular conta existente.',409);
+ const salt=random(),hash=await passwordHash(env,password,salt),manualId=crypto.randomUUID();
+ try{
+  const result=await db.batch([
+   db.prepare("INSERT INTO owner_site_accounts(id,email,name,salt,password_hash,hash_version,created_at) SELECT ?,?,a.name,?,?,1,? FROM owner_customer_accounts a JOIN owner_customer_identities g ON g.account_id=a.id WHERE a.id=? AND a.blocked=0 AND a.email_verified=1 AND a.email=? COLLATE NOCASE AND g.provider='google' AND g.subject=? AND NOT EXISTS(SELECT 1 FROM owner_customer_identities m WHERE m.account_id=a.id AND m.provider='manual')").bind(manualId,email,salt,hash,now(),accountId,email,googleSubject),
+   db.prepare("INSERT INTO owner_customer_identities(subject,account_id,provider,email) SELECT ?,?,'manual',email FROM owner_site_accounts WHERE id=?").bind('manual:'+manualId,accountId,manualId)
+  ]);
+  if(result[0].meta.changes!==1||result[1].meta.changes!==1)return failure('Conta indisponível ou e-mail alterado. Confirme seu e-mail novamente.',409);
+  return {ok:true};
+ }catch{return failure('Não foi possível criar a senha. Se já existe um acesso, escolha Vincular conta existente.',409);}
+}
 export async function changeManualPassword(r,env,email,current,password,confirm,subject){
  if(typeof password!=='string'||password.length<8||password.length>128||enc.encode(password).length>512||password!==confirm)return false;
  const row=await verifyManual(r,env,email,current);if(!row||'manual:'+row.id!==subject)return false;

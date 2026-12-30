@@ -1,4 +1,4 @@
-import { verifyManual, changeManualPassword } from './manual-auth.mjs';
+import { verifyManual, changeManualPassword, createManualLoginForCustomer } from './manual-auth.mjs';
 const now=()=>Math.floor(Date.now()/1000);
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const fail=(error,status=400)=>json({error},status);
@@ -44,13 +44,21 @@ export async function customerRoutes(r,env,path,method,ctx){
   await db.batch([db.prepare('DELETE FROM owner_login_challenges WHERE expires_at<=?').bind(now()),db.prepare('INSERT INTO owner_login_challenges(nonce_hash,expires_at) VALUES(?,?)').bind(await ctx.digest('account:'+s.tokenHash+':'+nonce),now()+600)]);
   return json({clientId:env.GOOGLE_CLIENT_ID,nonce});
  }
- if([base+'/link',base+'/email',base+'/link-google'].includes(path)&&method==='POST'){
+ if([base+'/link',base+'/email',base+'/link-google',base+'/create-password'].includes(path)&&method==='POST'){
   if(typeof input.nonce!=='string'||!/^[a-f0-9]{64}$/.test(input.nonce))return fail('Confirmação Google inválida.');
   const hash=await ctx.digest('account:'+s.tokenHash+':'+input.nonce);
   if(!await db.prepare('SELECT nonce_hash FROM owner_login_challenges WHERE nonce_hash=? AND expires_at>?').bind(hash,now()).first())return fail('Confirmação expirada.',403);
   let claims;try{claims=await ctx.google(input.credential,env,input.nonce);}catch{return fail('Não foi possível confirmar a conta Google.',403);}
   if(s.user.provider==='google'&&claims.sub!==s.sub)return fail('Confirme a conta Google usada nesta sessão.',403);
   const used=await db.prepare('DELETE FROM owner_login_challenges WHERE nonce_hash=? AND expires_at>?').bind(hash,now()).run();if(!used.meta.changes)return fail('Confirmação já utilizada.',403);
+  if(path===base+'/create-password'){
+   const linked=await db.prepare("SELECT subject FROM owner_customer_identities WHERE account_id=? AND provider='google'").bind(id).first();
+   if(!linked||claims.sub!==linked.subject)return fail('Confirme a conta Google já vinculada.',403);
+   const email=claims.email.toLowerCase();
+   if(!s.account.email_verified||String(s.account.email).toLowerCase()!==email)return fail('Atualize e confirme o e-mail principal antes de criar a senha.',409);
+   const result=await createManualLoginForCustomer(r,env,{accountId:id,googleSubject:claims.sub,email,password:input.password,confirm:input.confirm});
+   return result.ok?json({account:await accountView(db,id)}):fail(result.error,result.status);
+  }
   if(path===base+'/link-google'){
    if(s.user.provider!=='microsoft')return fail('Use uma sessão Microsoft para este vínculo.',403);
    const email=claims.email.toLowerCase();
@@ -86,13 +94,19 @@ export async function customerRoutes(r,env,path,method,ctx){
    ]);
    return json({account:await accountView(db,id)});
   }
-  if(!['google','manual'].includes(s.user.provider))return fail('Use uma sessão Google ou e-mail e senha para este vínculo.',403);
+  // Microsoft sessions may link an existing manual login only after proving the
+ // Google identity that already belongs to this same account. Never merge by email.
+ if(s.user.provider==='microsoft'){
+  const linkedGoogle=await db.prepare("SELECT subject FROM owner_customer_identities WHERE account_id=? AND provider='google'").bind(id).first();
+  if(!linkedGoogle||claims.sub!==linkedGoogle.subject)return fail('Confirme a conta Google já vinculada antes de reunir o acesso por senha.',403);
+ }else if(!['google','manual'].includes(s.user.provider))return fail('Use uma sessão Google ou e-mail e senha para este vínculo.',403);
   const manual=await verifyManual(r,env,input.email,input.password);if(!manual)return fail('E-mail ou senha inválidos, ou limite de tentativas atingido.',403);
   const manualSub='manual:'+manual.id;
   if(s.user.provider==='manual'&&manualSub!==s.sub)return fail('Confirme a conta manual usada nesta sessão.',403);
   const m=await ensureCustomer(db,manualSub,{provider:'manual',email:manual.email,name:manual.name});
   const g=await ensureCustomer(db,claims.sub,{provider:'google',email:claims.email.toLowerCase(),name:claims.name||claims.email});
   if(m.blocked||g.blocked)return fail('Conta indisponível.',403);
+  if(s.user.provider==='microsoft'&&g.id!==id)return fail('Confirme a conta Google já vinculada.',403);
   if(m.id===g.id)return json({account:await accountView(db,g.id)});
   // All identity changes are atomic. UNIQUE(account_id,provider) rejects conflicting links.
   try{

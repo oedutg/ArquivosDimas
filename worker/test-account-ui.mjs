@@ -8,8 +8,9 @@ assert.equal(new Set(ids).size,ids.length,'unique HTML IDs');
 for(const [,id] of source.matchAll(/\$\('([^']+)'\)/g))assert.ok(ids.includes(id),'missing '+id);
 for(const [,id] of html.matchAll(/\b(?:for|aria-labelledby)="([^"]+)"/g))assert.ok(ids.includes(id),'missing label '+id);
 for(const [,id] of html.matchAll(/href="#([^"]+)"/g))assert.ok(ids.includes(id),'missing icon '+id);
-assert.ok(html.includes('account.css?v=3')&&html.includes('account.js?v=5'));
+assert.ok(html.includes('account.css?v=4')&&html.includes('account.js?v=6'));
 assert.ok(css.includes('@media(max-width:340px)')&&css.includes('@media(min-width:680px)'));
+assert.match(css,/\.account-google-host iframe\{color-scheme:light;background-color:transparent/);
 assert.ok(css.includes('var(--bg-primary)')&&css.includes('var(--text-primary)'));
 assert.ok(!html.includes('http://')||html.includes('http://www.w3.org/2000/svg'));
 class Element {
@@ -45,12 +46,15 @@ async function fixture(initial=sample,logged=true,microsoft=true){
  const setForm=(id,dialog,keys)=>{const form=$(id);form.elements=Object.fromEntries(keys.map(name=>{const input=new Element('input');input.type=['current','password','confirm'].includes(name)?'password':'text';return [name,input];}));$(dialog).controls.push(...Object.values(form.elements));return form;};
  const f=setForm('account-link-form','account-link-dialog',['email','password']);
  const p=setForm('account-password','account-password-dialog',['current','password','confirm']);
+ const cp=setForm('account-create-password','account-create-password-dialog',['password','confirm']);
  const passwordToggles=[];
  for(const [dialog,form,key,id,label] of [
  ['account-link-dialog',f,'password','account-link-password','senha da conta'],
  ['account-password-dialog',p,'current','account-current-password','senha atual'],
  ['account-password-dialog',p,'password','account-new-password','nova senha'],
- ['account-password-dialog',p,'confirm','account-confirm-password','confirmação da nova senha']]){
+ ['account-password-dialog',p,'confirm','account-confirm-password','confirmação da nova senha'],
+ ['account-create-password-dialog',cp,'password','account-create-new-password','nova senha'],
+ ['account-create-password-dialog',cp,'confirm','account-create-confirm-password','confirmação de senha']]){
   map[id]=form.elements[key];
   const toggle=new Element('button');toggle.dataset.passwordToggle=id;toggle.dataset.passwordLabel=label;toggle.textContent='Mostrar';
   passwordToggles.push(toggle);($(dialog).passwordToggles||=[]).push(toggle);($(dialog).passwords||=[]).push(form.elements[key]);$(dialog).controls.push(toggle);
@@ -59,6 +63,7 @@ async function fixture(initial=sample,logged=true,microsoft=true){
  $('account-edit-dialog').controls.push($('account-edit-value'));
  $('account-link-dialog').hosts.push($('account-google-link'));
  $('account-email-dialog').hosts.push($('account-email-google'));
+ $('account-create-password-dialog').hosts.push($('account-google-create-password'));
  let contactValue='';
  const ContactFields={displayPhone:v=>v,createPhone:({value})=>{contactValue=value;return {element:new Element(),focus(){},getValue:()=>contactValue};},createCountry:({value})=>{contactValue=value;return {element:new Element(),focus(){},getValue:()=>contactValue};}};
  const session={
@@ -74,17 +79,18 @@ async function fixture(initial=sample,logged=true,microsoft=true){
    if(fail){const msg=fail;fail=null;return Response.json({error:msg},{status:400});}
    if(options.method==='PUT'){a={...a,...data};}
    if(path.endsWith('/link')){a.identities=[{provider:'google',email:a.email},{provider:'manual',email:data.email}];}
-   return Response.json({account:structuredClone(a)});
+   if(path.endsWith('/create-password')){a.identities=[...a.identities,{provider:'manual',email:a.email}];}
+   return Response.json({account:structuredClone(a),provider:initial.identities[0].provider});
   }
  };
  const document={getElementById:$,querySelectorAll:sel=>sel==='.account-dialog'?dialogs:sel==='[data-edit]'?buttons:sel==='[data-password-toggle]'?passwordToggles:[],createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),dispatchEvent(){}};
  class FormData{constructor(form){this.data=Object.entries(form.elements).filter(([,el])=>!el.disabled).map(([k,el])=>[k,el.value]);}*[Symbol.iterator](){yield* this.data;}}
  vm.runInNewContext(source,{ContactFields,Auth:{site:session},document,URL,Response,FormData,Event:class{},location:{href:'https://arquivos.arthurdimas.com.br/account.html',reload:()=>{reloaded=true;}}});
  await tick();await tick();
- return {map,$,calls,proofs,f,p,buttons,failNext:msg=>{fail=msg;},wasReloaded:()=>reloaded,setContact:v=>{contactValue=v;},passwordToggles};
+ return {map,$,calls,proofs,f,p,cp,buttons,failNext:msg=>{fail=msg;},wasReloaded:()=>reloaded,setContact:v=>{contactValue=v;},passwordToggles};
 }
 const c=await fixture();
-assert.equal(c.$('account-name').textContent,sample.name);
+assert.equal(c.$('account-name').textContent,sample.name);assert.equal(c.$('account-session-provider').textContent,'Sessão atual: Google');
 assert.equal(c.$('account-initials').textContent,'PT');
 assert.equal(c.$('account-verified-text').textContent,'E-mail verificado');
 assert.equal(c.$('account-identities').children.length,3);
@@ -99,7 +105,7 @@ c.buttons.find(x=>x.dataset.edit==='country').emit('click');c.setContact('Portug
 c.buttons.find(x=>x.dataset.edit==='name').emit('click');c.$('account-edit-value').value='Nome editado';c.failNext('Erro simulado');
 c.$('account-profile').onsubmit(event);await tick();await tick();
 assert.equal(c.$('account-edit-dialog').status.textContent,'Erro simulado');assert.ok(c.$('account-edit-dialog').open);c.$('account-edit-dialog').close();
-c.$('account-identities').children[2].emit('click');assert.ok(c.$('account-link-dialog').open);
+c.$('account-identities').children[2].emit('click');assert.ok(c.$('account-manual-choice-dialog').open);c.$('account-link-existing-open').onclick();assert.ok(c.$('account-link-dialog').open);
 c.f.elements.email.value='outra@example.com';c.f.elements.password.value='senhaTeste';c.passwordToggles[0].emit('click');assert.equal(c.f.elements.password.type,'text');assert.equal(c.passwordToggles[0].textContent,'Ocultar');
 c.f.onsubmit(event);await tick();await tick();
 await c.proofs.at(-1)({nonce:'fake',credential:'fake'});await tick();
@@ -113,10 +119,16 @@ c.p.onsubmit(event);await tick();await tick();assert.equal(c.calls.at(-1)[0],'/a
 c.$('account-revoke').onclick();c.$('account-revoke-confirm').onclick();await tick();await tick();assert.equal(c.calls.at(-1)[0],'/api/owner/site/account/sessions/revoke');
 c.$('account-logout').onclick();await tick();assert.ok(c.wasReloaded());
 const m=await fixture({...sample,email_verified:0,identities:[{provider:'manual',email:sample.email}]});
-assert.equal(m.$('account-password-open').hidden,false);assert.equal(m.$('account-email-update').hidden,true);
+assert.equal(m.$('account-password-open').hidden,false);assert.equal(m.$('account-session-provider').textContent,'Sessão atual: E-mail e senha');assert.equal(m.$('account-email-update').hidden,true);
 assert.equal(m.$('account-verified-text').textContent,'E-mail não verificado');
 m.$('account-identities').children[0].emit('click');m.f.elements.password.value='senhaTeste';m.f.onsubmit(event);await tick();await tick();m.passwordToggles[0].emit('click');m.$('account-link-dialog').close();assert.equal(m.f.elements.password.type,'password');assert.equal(m.f.elements.password.value,'');
 const count=m.calls.length;await m.proofs.at(-1)({nonce:'fake',credential:'fake'});assert.equal(m.calls.length,count,'closed dialog must reject late proof');
+const fresh=await fixture();fresh.$('account-identities').children[2].emit('click');assert.ok(fresh.$('account-manual-choice-dialog').open);
+fresh.$('account-create-password-open').onclick();assert.ok(fresh.$('account-create-password-dialog').open);assert.equal(fresh.$('account-create-password-email').textContent,sample.email);
+fresh.cp.elements.password.value='new-secret-test';fresh.cp.elements.confirm.value='mismatch';fresh.cp.onsubmit(event);assert.equal(fresh.$('account-create-password-dialog').status.textContent,'As senhas não coincidem.');
+fresh.cp.elements.confirm.value='new-secret-test';fresh.cp.onsubmit(event);await tick();await tick();await fresh.proofs.at(-1)({nonce:'fake',credential:'fake'});await tick();
+assert.equal(fresh.calls.at(-1)[0],'/api/owner/site/account/create-password');assert.equal(fresh.calls.at(-1)[2].password,'new-secret-test');assert.equal(fresh.calls.at(-1)[2].email,undefined);
+assert.equal(fresh.cp.elements.password.value,'');assert.equal(fresh.$('account-create-password-dialog').open,false);assert.equal(fresh.$('account-password-open').hidden,false);
 const withoutMicrosoft=await fixture(sample,true,false);assert.equal(withoutMicrosoft.$('account-identities').children.length,2);
 const visitor=await fixture(sample,false);assert.equal(visitor.$('account-auth').hidden,false);assert.equal(visitor.calls[0][0],'login');
 console.log('PASS: account UI DOM simulation, profile edit, validation error, OAuth link/email, late callback, password, sessions, logout and visitor states.');
