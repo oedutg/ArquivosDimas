@@ -8,7 +8,7 @@ assert.equal(new Set(ids).size,ids.length,'unique HTML IDs');
 for(const [,id] of source.matchAll(/\$\('([^']+)'\)/g))assert.ok(ids.includes(id),'missing '+id);
 for(const [,id] of html.matchAll(/\b(?:for|aria-labelledby)="([^"]+)"/g))assert.ok(ids.includes(id),'missing label '+id);
 for(const [,id] of html.matchAll(/href="#([^"]+)"/g))assert.ok(ids.includes(id),'missing icon '+id);
-assert.ok(html.includes('account.css?v=2')&&html.includes('account.js?v=2'));
+assert.ok(html.includes('account.css?v=2')&&html.includes('account.js?v=3'));
 assert.ok(css.includes('@media(max-width:340px)')&&css.includes('@media(min-width:680px)'));
 assert.ok(css.includes('var(--bg-primary)')&&css.includes('var(--text-primary)'));
 assert.ok(!html.includes('http://')||html.includes('http://www.w3.org/2000/svg'));
@@ -48,6 +48,8 @@ async function fixture(initial=sample,logged=true){
  $('account-edit-dialog').controls.push($('account-edit-value'));
  $('account-link-dialog').hosts.push($('account-google-link'));
  $('account-email-dialog').hosts.push($('account-email-google'));
+ let contactValue='';
+ const ContactFields={displayPhone:v=>v,createPhone:({value})=>{contactValue=value;return {element:new Element(),focus(){},getValue:()=>contactValue};},createCountry:({value})=>{contactValue=value;return {element:new Element(),focus(){},getValue:()=>contactValue};}};
  const session={
   user:{provider:a.identities[0].provider,picture:''},
   restore:()=>logged,
@@ -64,9 +66,9 @@ async function fixture(initial=sample,logged=true){
  };
  const document={getElementById:$,querySelectorAll:sel=>sel==='.account-dialog'?dialogs:sel==='[data-edit]'?buttons:[],createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),dispatchEvent(){}};
  class FormData{constructor(form){this.data=Object.entries(form.elements).filter(([,el])=>!el.disabled).map(([k,el])=>[k,el.value]);}*[Symbol.iterator](){yield* this.data;}}
- vm.runInNewContext(source,{Auth:{site:session},document,URL,Response,FormData,Event:class{},location:{reload:()=>{reloaded=true;}}});
+ vm.runInNewContext(source,{ContactFields,Auth:{site:session},document,URL,Response,FormData,Event:class{},location:{reload:()=>{reloaded=true;}}});
  await tick();await tick();
- return {map,$,calls,proofs,f,p,buttons,failNext:msg=>{fail=msg;},wasReloaded:()=>reloaded};
+ return {map,$,calls,proofs,f,p,buttons,failNext:msg=>{fail=msg;},wasReloaded:()=>reloaded,setContact:v=>{contactValue=v;}};
 }
 const c=await fixture();
 assert.equal(c.$('account-name').textContent,sample.name);
@@ -75,10 +77,11 @@ assert.equal(c.$('account-verified-text').textContent,'E-mail verificado');
 assert.equal(c.$('account-identities').children.length,2);
 assert.equal(c.$('account-password-open').hidden,true);
 c.buttons.find(x=>x.dataset.edit==='phone').emit('click');
-assert.ok(c.$('account-edit-dialog').open);c.$('account-edit-value').value='+55 82 99999-9999';
+assert.ok(c.$('account-edit-dialog').open);c.setContact('+5582999999999');
 c.$('account-profile').onsubmit(event);await tick();await tick();
-assert.equal(c.calls.at(-1)[2].phone,'+55 82 99999-9999');assert.equal(c.calls.at(-1)[2].country,'Brasil');
+assert.equal(c.calls.at(-1)[2].phone,'+5582999999999');assert.equal(c.calls.at(-1)[2].country,'Brasil');
 assert.equal(c.$('account-edit-dialog').open,false);
+c.buttons.find(x=>x.dataset.edit==='country').emit('click');c.setContact('Portugal');c.$('account-profile').onsubmit(event);await tick();await tick();assert.equal(c.calls.at(-1)[2].country,'Portugal');assert.equal(c.calls.at(-1)[2].phone,'+5582999999999');
 c.buttons.find(x=>x.dataset.edit==='name').emit('click');c.$('account-edit-value').value='Nome editado';c.failNext('Erro simulado');
 c.$('account-profile').onsubmit(event);await tick();await tick();
 assert.equal(c.$('account-edit-dialog').status.textContent,'Erro simulado');assert.ok(c.$('account-edit-dialog').open);c.$('account-edit-dialog').close();

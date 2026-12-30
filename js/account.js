@@ -10,7 +10,7 @@
   telegram:{label:'Telegram',type:'text',autocomplete:'off',max:100,placeholder:'@usuario'},
   country:{label:'País',type:'text',autocomplete:'country-name',max:80}
  };
- let account=null,editKey=null,proofGeneration=0;
+ let account=null,editKey=null,contactEditor=null,proofGeneration=0;
  function status(message,error=false){notices.hidden=!message;notices.textContent=message;notices.classList.toggle('is-error',error);}
  function dialogStatus(dialog,message,error=false){const el=dialog.querySelector('.account-dialog-status');el.textContent=message;el.classList.toggle('is-error',error);}
  function icon(name,extra=''){
@@ -46,7 +46,7 @@
   $('account-verified-text').textContent=a.email_verified?'E-mail verificado':'E-mail não verificado';
   $('account-name-value').textContent=a.name||'Adicionar nome';
   $('account-email').textContent=a.email||'Não informado';
-  $('account-phone').textContent=a.phone||'Adicionar telefone';
+  $('account-phone').textContent=(globalThis.ContactFields?.displayPhone(a.phone)||a.phone)||'Adicionar telefone';
   $('account-telegram').textContent=a.telegram||'Adicionar usuário';
   $('account-country').textContent=a.country||'Adicionar país';
   $('account-email-detail').textContent=a.email+(a.email_verified?' · Verificado':' · Não verificado');
@@ -92,11 +92,16 @@
   const field=fields[key];if(!field)return;editKey=key;
   $('account-edit-dialog-title').textContent='Editar '+field.label.toLowerCase();$('account-edit-label').textContent=field.label;
   editValue.type=field.type;editValue.autocomplete=field.autocomplete;editValue.maxLength=field.max;editValue.required=!!field.required;editValue.placeholder=field.placeholder||'';editValue.value=account[key]||'';
-  openDialog('account-edit-dialog');editValue.focus();
+  contactEditor=null;const host=$('account-contact-editor');host.replaceChildren();host.hidden=true;editValue.hidden=false;editValue.disabled=false;$('account-edit-label').hidden=false;
+  if((key==='phone'||key==='country')&&globalThis.ContactFields){
+   contactEditor=key==='phone'?ContactFields.createPhone({value:account.phone,country:account.country}):ContactFields.createCountry({value:account.country});
+   host.append(contactEditor.element);host.hidden=false;editValue.hidden=true;editValue.disabled=true;$('account-edit-label').hidden=true;
+  }
+  openDialog('account-edit-dialog');(contactEditor||editValue).focus();
  }));
  profile.onsubmit=e=>{
   e.preventDefault();const dialog=$('account-edit-dialog');if(!account||!fields[editKey])return;
-  const data=Object.fromEntries(Object.keys(fields).map(key=>[key,account[key]||'']));data[editKey]=editValue.value;
+  const data=Object.fromEntries(Object.keys(fields).map(key=>[key,account[key]||'']));try{data[editKey]=contactEditor?contactEditor.getValue():editValue.value;}catch(err){dialogStatus(dialog,err.message,true);return;}
   void action(dialog,async()=>{render((await request('','PUT',data)).account);closeDialog(dialog);status('Informações atualizadas.');});
  };
  async function startProof(dialog,hostId,callback){

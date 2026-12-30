@@ -4,7 +4,16 @@ const Auth = (() => {
  const storageKey='sa_site_profile_v1';
  let user=null,expiresAt=0,checking=false,initialized=false;
  const preparing=new WeakSet();
- let providersPromise;
+ let providersPromise,contactFieldsPromise;
+ async function contactFieldsReady(){
+  if(window.ContactFields)return window.ContactFields;
+  return contactFieldsPromise ||= (async()=>{
+   if(!document.querySelector('link[href*="contact-fields.css"]')){const css=document.createElement('link');css.rel='stylesheet';css.href='/css/contact-fields.css?v=1';document.head.append(css);}
+   if(!window.libphonenumber)await import('/js/vendor/libphonenumber/libphonenumber-min.js?v=1.13.19');
+   await import('/js/contact-fields.js?v=1');
+   return window.ContactFields;
+  })().catch(err=>{contactFieldsPromise=null;throw err;});
+ }
  async function turnstileReady(){
   if(window.turnstile?.render)return;
   let s=[...document.scripts].find(s=>s.src.startsWith('https://challenges.cloudflare.com/turnstile/v0/api.js'));
@@ -25,10 +34,19 @@ const Auth = (() => {
     form=document.createElement('form');form.style.cssText='display:grid;gap:12px;padding:14px;background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.25);border-radius:13px;box-sizing:border-box;width:100%;min-width:0';wrap.append(form);
     const h=document.createElement('strong');h.textContent=mode==='signup'?'Criar conta':'Entrar na sua conta';form.append(h);
     if(mode==='signup')labelField('Nome','name','text','name');
-    labelField('E-mail','email','email','email');if(mode==='signup'){labelField('Confirmar e-mail','emailConfirm','email','off');labelField('WhatsApp / telefone (opcional)','phone','tel','tel',0,false,40);labelField('Telegram (opcional)','telegram','text','off',0,false,100);labelField('País (opcional)','country','text','country-name',0,false,80);}labelField('Senha','password','password',mode==='signup'?'new-password':'current-password',mode==='signup'?8:0);
+    labelField('E-mail','email','email','email');let phoneControl,countryControl,contactLoadError=false;
+    if(mode==='signup'){
+     labelField('Confirmar e-mail','emailConfirm','email','off');
+     try{
+      const controls=await contactFieldsReady();if(generation!==version||!form.isConnected)return;
+      phoneControl=controls.createPhone({country:'BR'});const phoneLabel=document.createElement('strong');phoneLabel.textContent='WhatsApp / telefone (opcional)';phoneLabel.style.fontSize='.85rem';form.append(phoneLabel,phoneControl.element);
+      labelField('Telegram (opcional)','telegram','text','off',0,false,100);
+      countryControl=controls.createCountry({onChange:c=>{if(c)phoneControl.setCountry(c.iso);},label:'País (opcional)'});const countryLabel=document.createElement('label');countryLabel.textContent='País (opcional)';countryLabel.style.fontSize='.85rem';countryLabel.htmlFor=countryControl.input.id;form.append(countryLabel,countryControl.element);
+     }catch{contactLoadError=true;labelField('WhatsApp / telefone (opcional)','phone','tel','tel',0,false,40);labelField('Telegram (opcional)','telegram','text','off',0,false,100);labelField('País (opcional)','country','text','country-name',0,false,80);}
+    }labelField('Senha','password','password',mode==='signup'?'new-password':'current-password',mode==='signup'?8:0);
     if(mode==='signup'){labelField('Confirmar senha','confirm','password','new-password',8);const tip=document.createElement('small');tip.style.opacity='.72';tip.textContent='Use pelo menos 8 caracteres. Guarde sua senha: a recuperação por e-mail ainda não está disponível.';form.append(tip);}
     const host=document.createElement('div');host.style.cssText='display:flex;justify-content:center;min-width:0;width:100%;overflow:visible';form.append(host);
-    const status=document.createElement('div');status.setAttribute('role','status');status.style.cssText='font-size:.8rem;line-height:1.35;color:#ff9999';form.append(status);
+    const status=document.createElement('div');status.setAttribute('role','status');status.style.cssText='font-size:.8rem;line-height:1.35;color:#ff9999';form.append(status);if(contactLoadError)status.textContent='Seletor de países indisponível. Você pode preencher os campos manualmente.';
     const submit=document.createElement('button');submit.type='submit';submit.className='om-oauth-btn om-google';submit.style.cssText='width:100%;min-height:44px;justify-content:center;margin:0';submit.textContent=mode==='signup'?'Criar conta':'Entrar';submit.disabled=true;form.append(submit);
     const switchMode=document.createElement('button');switchMode.type='button';switchMode.style.cssText='border:0;background:none;color:inherit;text-decoration:underline;font:inherit;font-size:.85rem;padding:8px;cursor:pointer';switchMode.textContent=mode==='signup'?'Já tenho uma conta':'Criar uma conta';form.append(switchMode);
     switchMode.onclick=()=>{if(!busy){mode=mode==='signup'?'login':'signup';void render();}};
@@ -38,7 +56,7 @@ const Auth = (() => {
     }
     form.onsubmit=async e=>{
      e.preventDefault();if(busy||!token)return;
-     const data=Object.fromEntries(new FormData(form));if(mode==='signup'&&data.email.trim().toLowerCase()!==data.emailConfirm.trim().toLowerCase()){status.textContent='Os e-mails precisam ser iguais.';return;}if(mode==='signup'&&data.password!==data.confirm){status.textContent='As senhas precisam ser iguais.';return;}
+     const data=Object.fromEntries(new FormData(form));if(mode==='signup'&&phoneControl){try{data.phone=phoneControl.getValue();data.country=countryControl.getValue();}catch(err){status.textContent=err.message;return;}}if(mode==='signup'&&data.email.trim().toLowerCase()!==data.emailConfirm.trim().toLowerCase()){status.textContent='Os e-mails precisam ser iguais.';return;}if(mode==='signup'&&data.password!==data.confirm){status.textContent='As senhas precisam ser iguais.';return;}
      data.captcha=token;token='';busy=true;submit.disabled=true;switchMode.disabled=true;status.textContent='';try{
       const d=await request('/site/password/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});removeWidget();form.reset();save(d);initialized=true;changed();onSuccess?.(user,d);
      }catch(err){status.textContent=err.message;token='';try{window.turnstile.reset(widget);}catch{}}
