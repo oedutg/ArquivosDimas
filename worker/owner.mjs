@@ -131,7 +131,7 @@ async function siteSession(r,env){
 }
 async function siteAuth(r,env,path,method){
  const db=env.DB;
- if(path===PREFIX+'/site/providers'&&method==='GET')return json({...manualConfig(env),microsoft:microsoftAvailable(env)});
+ if(path===PREFIX+'/site/providers'&&method==='GET')return json({...manualConfig(env),microsoft:microsoftAvailable(env,new URL(r.url).origin)});
  const createSession=async ({sub,user,details})=>{
   const account=await ensureCustomer(db,sub,user,details);if(!account||account.blocked)return null;
   const token=random(),expiresAt=now()+TTL;

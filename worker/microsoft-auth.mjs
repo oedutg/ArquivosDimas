@@ -13,7 +13,7 @@ const cookie=(name,value,age)=>name+'='+value+'; Path='+base+'; Secure; HttpOnly
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer',...headers}});
 const fail=(error,status=400)=>json({error},status);
 const redirect=(next,headers={})=>new Response(null,{status:303,headers:{Location:next,'Cache-Control':'no-store','Referrer-Policy':'no-referrer',...headers}});
-export const microsoftAvailable=env=>Boolean(env.MICROSOFT_CLIENT_ID&&env.MICROSOFT_CLIENT_SECRET);
+export const microsoftAvailable=(env,requestOrigin=origin)=>requestOrigin===origin&&Boolean(env.MICROSOFT_CLIENT_ID&&env.MICROSOFT_CLIENT_SECRET);
 export function safeReturn(value){
  if(typeof value!=='string'||value.length>600||!value.startsWith('/')||value.startsWith('//')||/[\\\u0000-\u001f]/.test(value))return '/account.html';
  const u=new URL(value,origin);
@@ -48,7 +48,7 @@ async function consume(db,state){const used=await db.prepare('DELETE FROM owner_
 const landing=(next,result)=>'/microsoft-return.html?'+new URLSearchParams({next:safeReturn(next),result});
 export async function microsoftRoutes(r,env,path,method,ctx){
  if(!path.startsWith(base+'/'))return null;
- if(!microsoftAvailable(env)||new URL(r.url).origin!==origin)return fail('Login Microsoft indisponível.',503);
+ if(!microsoftAvailable(env,new URL(r.url).origin))return fail('Login Microsoft indisponível.',503);
  const db=env.DB;
  if(path===base+'/start'&&method==='POST'){
   const input=await ctx.body(r),mode=input.mode==='link'?'link':'login',s=mode==='link'?await ctx.session():null;

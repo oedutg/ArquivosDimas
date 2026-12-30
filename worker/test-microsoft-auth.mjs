@@ -49,6 +49,9 @@ async function start(mode='login',cookie=''){
 try{
  assert.equal(safeReturn('//evil.example'),'/account.html');assert.equal(safeReturn('/\\evil.example'),'/account.html');assert.equal(safeReturn('/admin.html'),'/account.html');assert.equal(safeReturn('/my-requests.html?x=1'),'/my-requests.html?x=1');
  assert.equal((await (await req(prefix+'/providers')).json()).microsoft,true);
+ const otherOrigin='https://arthurdimas.com.br';
+ const other=await worker.fetch(new Request(otherOrigin+prefix+'/providers'),env);assert.equal(other.status,200);assert.equal((await other.json()).microsoft,false);
+ const otherStart=await worker.fetch(new Request(otherOrigin+base+'/start',{method:'POST',headers:{Origin:otherOrigin,'Content-Type':'application/json'},body:JSON.stringify({mode:'login'})}),env);assert.equal(otherStart.status,503);
  assert.equal((await req(base+'/start','POST',{mode:'login'},'','https://evil.example')).status,403);
  assert.equal((await req(base+'/start','POST',{mode:'link'})).status,401);
  const flow=await start();assert.match((await req(flow.path,'GET',undefined,'')).headers.get('Location'),/result=error/);
