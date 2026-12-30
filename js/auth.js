@@ -21,17 +21,25 @@ const Auth = (() => {
   for(let i=0;i<75;i++){if(window.turnstile?.render)return;await new Promise(r=>setTimeout(r,200));}
   throw Error('O CAPTCHA não carregou. Tente novamente.');
  }
+ // Keep the two social sign-in choices aligned without changing the official Google iframe.
+ const socialButtonWidth=button=>{
+  const parent=button.parentElement,style=getComputedStyle(parent);
+  const available=parent.clientWidth-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0);
+  return Math.max(1,Math.min(248,Math.floor(available||248)));
+ };
  async function renderProviders(button,onSuccess,onError){
   try{
    const cfg=await (providersPromise ||= request('/site/providers').catch(()=>{providersPromise=null;return {};}));if((!cfg.microsoft&&(!cfg.manual||!cfg.sitekey))||!button.isConnected||button.parentElement.querySelector('.site-extra-providers'))return;
    const wrap=document.createElement('div');wrap.className='site-extra-providers';wrap.style.cssText='display:grid;gap:12px;max-width:380px;width:100%;margin:12px auto 0;text-align:left;box-sizing:border-box';
    button.after(wrap);
    if(cfg.microsoft){
-    const ms=document.createElement('button');ms.type='button';ms.className='om-oauth-btn om-google';
-    ms.style.cssText='width:100%;min-height:44px;justify-content:center;margin:0;gap:10px';
-    const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('width','22');icon.setAttribute('height','22');icon.setAttribute('aria-hidden','true');
+    const ms=document.createElement('button');ms.type='button';ms.className='site-microsoft-button';
+    ms.style.cssText='box-sizing:border-box;display:flex;align-items:center;justify-self:center;width:'+socialButtonWidth(button)+'px;max-width:100%;height:40px;min-height:40px;border:1px solid #202124;border-radius:999px;background:#202124;color:#e8eaed;padding:1px 8px 1px 1px;margin:0;gap:8px;font:500 14px/1.2 "Google Sans",Roboto,Arial,sans-serif;cursor:pointer';
+    const mark=document.createElement('span');mark.style.cssText='flex:0 0 36px;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:#fff';
+    const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('width','18');icon.setAttribute('height','18');icon.setAttribute('aria-hidden','true');
     [[0,0,'#f25022'],[13,0,'#7fba00'],[0,13,'#00a4ef'],[13,13,'#ffb900']].forEach(([x,y,fill])=>{const r=document.createElementNS(icon.namespaceURI,'rect');for(const [k,v] of Object.entries({x,y,fill,width:11,height:11}))r.setAttribute(k,v);icon.append(r);});
-    ms.append(icon,document.createTextNode('Entrar com Microsoft'));wrap.append(ms);
+    const label=document.createElement('span');label.style.cssText='flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center';label.textContent='Entrar com Microsoft';
+    mark.append(icon);ms.append(mark,label);wrap.append(ms);
     ms.onclick=async()=>{ms.disabled=true;try{await site.startMicrosoft('login');}catch(e){ms.disabled=false;(onError||notify)(e.message);}};
    }
    if(!cfg.manual||!cfg.sitekey)return;
@@ -137,7 +145,7 @@ const Auth = (() => {
      try{const data=await request('/site/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:response.credential,nonce:cfg.nonce})});save(data);initialized=true;changed();onSuccess?.(user,data);}
      catch(e){host.remove();button.hidden=false;button.style.display='';button.disabled=false;preparing.delete(button);fail(e.message);if(button.isConnected)void site.login({onSuccess,onError});}
     }});
-    google.accounts.id.renderButton(host,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',locale:document.documentElement.lang||'pt-BR'});
+    google.accounts.id.renderButton(host,{theme:'filled_black',size:'large',shape:'pill',width:String(socialButtonWidth(button)),text:'continue_with',locale:document.documentElement.lang||'pt-BR'});
     button.hidden=true;button.style.display='none';
    }catch(e){preparing.delete(button);button.disabled=false;fail(e.message);}
   },
