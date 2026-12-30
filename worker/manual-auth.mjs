@@ -43,6 +43,22 @@ async function captcha(r,env,token,action){
  }catch{return 'storage';}
 }
 const captchaErrors={token:'CAPTCHA recusado. Aguarde uma nova verificação e tente novamente.',expired:'CAPTCHA expirado ou já utilizado. Aguarde uma nova verificação.',config:'CAPTCHA indisponível: configuração do servidor. Avise o administrador.',host:'CAPTCHA não autorizado para este endereço.',action:'CAPTCHA não corresponde à operação. Recarregue a página.',network:'Não foi possível consultar o CAPTCHA. Tente novamente.',storage:'Não foi possível registrar a verificação. Tente novamente.'};
+export async function verifyManual(r,env,email,password){
+ if(!manualConfig(env).manual||typeof email!=='string'||typeof password!=='string'||email.length>254||enc.encode(password).length>512)return null;
+ email=email.trim().toLowerCase();
+ const db=env.DB,ip=r.headers.get('CF-Connecting-IP')||'unknown';
+ if(!await limit(db,hex(await keyed(env,'proof:ip:'+ip)),30)||!await limit(db,hex(await keyed(env,'proof:email:'+email)),10))return null;
+ const row=await db.prepare('SELECT id,email,name,salt,password_hash,hash_version FROM owner_site_accounts WHERE email=? COLLATE NOCASE').bind(email).first();
+ const actual=await passwordHash(env,password,row?.salt||'0'.repeat(64));
+ return row&&row.hash_version===1&&equal(actual,row.password_hash)?row:null;
+}
+export async function changeManualPassword(r,env,email,current,password,confirm,subject){
+ if(typeof password!=='string'||password.length<8||password.length>128||enc.encode(password).length>512||password!==confirm)return false;
+ const row=await verifyManual(r,env,email,current);if(!row||'manual:'+row.id!==subject)return false;
+ const salt=random(),hash=await passwordHash(env,password,salt);
+ const result=await env.DB.prepare('UPDATE owner_site_accounts SET salt=?,password_hash=? WHERE id=? AND password_hash=?').bind(salt,hash,row.id,row.password_hash).run();
+ return !!result.meta.changes;
+}
 export async function manualRoutes(r,env,path,method,readBody,createSession){
  const action=path==='/api/owner/site/password/signup'?'signup':path==='/api/owner/site/password/login'?'login':null;
  if(!action)return null;
@@ -52,6 +68,14 @@ export async function manualRoutes(r,env,path,method,readBody,createSession){
  const email=typeof data?.email==='string'?data.email.trim().toLowerCase():'', password=data?.password, name=typeof data?.name==='string'?data.name.trim():'';
  if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||typeof password!=='string'||password.length<1||enc.encode(password).length>512)return fail('Informe um e-mail e uma senha válidos.');
  if(action==='signup'&&(password.length<8||password.length>128||password!==data.confirm||!name||name.length>120))return fail('Informe seu nome e confirme uma senha de 8 a 128 caracteres.');
+ let details={};
+ if(action==='signup'){
+  if(typeof data.emailConfirm!=='string'||data.emailConfirm.trim().toLowerCase()!==email)return fail('Confirme o e-mail informado.');
+  for(const [key,max] of Object.entries({phone:40,telegram:100,country:80})){
+   if(data[key]!==undefined&&(typeof data[key]!=='string'||data[key].trim().length>max||/[\u0000-\u001f\u007f]/.test(data[key])))return fail('Dados de perfil inválidos.');
+   details[key]=data[key]?.trim()||'';
+  }
+ }
  const db=env.DB,ip=r.headers.get('CF-Connecting-IP')||'unknown';
  const ipKey=hex(await keyed(env,'rate:ip:'+ip)),emailKey=hex(await keyed(env,'rate:email:'+email));
  if(!await limit(db,ipKey,30))return fail('Muitas tentativas. Aguarde alguns minutos.',429);
@@ -69,6 +93,7 @@ export async function manualRoutes(r,env,path,method,readBody,createSession){
   const actual=await passwordHash(env,password,row?.salt||'0'.repeat(64));
   if(!row||row.hash_version!==1||!equal(actual,row.password_hash))return fail('E-mail ou senha inválidos. Se ainda não possui conta, selecione Criar uma conta.',401);
  }
- const session=await createSession({sub:'manual:'+row.id,user:{email:row.email,name:row.name,picture:'',provider:'manual',isAdmin:false,emailVerified:false}});
+ const session=await createSession({details,sub:'manual:'+row.id,user:{email:row.email,name:row.name,picture:'',provider:'manual',isAdmin:false,emailVerified:false}});
+ if(!session)return fail('Conta indisponível.',403);
  return Response.json(session.data,{headers:{'Cache-Control':'no-store','Set-Cookie':session.cookie}});
 }

@@ -177,6 +177,9 @@
                             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640"><!--!Font Awesome Free v7.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2026 Fonticons, Inc.--><path d="M64 192L64 224L576 224L576 192C576 156.7 547.3 128 512 128L128 128C92.7 128 64 156.7 64 192zM64 272L64 448C64 483.3 92.7 512 128 512L512 512C547.3 512 576 483.3 576 448L576 272L64 272zM128 424C128 410.7 138.7 400 152 400L200 400C213.3 400 224 410.7 224 424C224 437.3 213.3 448 200 448L152 448C138.7 448 128 437.3 128 424zM272 424C272 410.7 282.7 400 296 400L360 400C373.3 400 384 410.7 384 424C384 437.3 373.3 448 360 448L296 448C282.7 448 272 437.3 272 424z"/></svg>
                         </span> PayPal
                     </button>
+                    <button type="button" class="adm-nav-item" data-panel="users" onclick="switchPanel('users')">
+                        <span class="adm-nav-icon"><svg viewBox="0 0 12 12"><circle cx="6" cy="3.5" r="2.25"/><path d="M1.5 10.5c0-2.2 2-3.5 4.5-3.5s4.5 1.3 4.5 3.5z"/></svg></span> Usuários
+                    </button>
                     <button type="button" class="adm-nav-item" data-panel="user-pricing" onclick="switchPanel('user-pricing')">
                         <span class="adm-nav-icon">
                             <svg viewBox="0 0 12 12"><circle cx="6" cy="3.5" r="2.25"/><path d="M1.5 10.5c0-2.2 2-3.5 4.5-3.5s4.5 1.3 4.5 3.5z"/></svg>
@@ -509,6 +512,17 @@
                     </div>
                 </div>
 
+                <div class="adm-panel" id="panel-users">
+                    <h2 class="block-title">Usuários</h2>
+                    <form id="users-search" style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">
+                        <input class="field" id="users-query" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuários">
+                        <button class="button" type="submit">Buscar</button>
+                    </form>
+                    <p id="users-status" role="status"></p>
+                    <div id="users-list" style="display:grid;gap:8px"></div>
+                    <div style="display:flex;gap:8px;margin:12px 0"><button class="button" id="users-prev">Anterior</button><button class="button" id="users-next">Próxima</button></div>
+                    <section id="users-detail" style="overflow-wrap:anywhere;display:grid;gap:8px"></section>
+                </div>
                 <!-- PAINEL: VALORES POR USUÁRIO -->
                 <div class="adm-panel" id="panel-user-pricing">
                     <div class="adm-up-toolbar">
@@ -960,10 +974,10 @@
 
     <div id="footer"></div>
 
-    <script src="js/config.js?v=3"></script>
-    <script src="js/translation.js?v=details3"></script>
+    <script src="js/config.js?v=4"></script>
+    <script src="js/translation.js?v=account1"></script>
     <script src="js/utils.js?v=details3"></script>
-    <script src="js/auth.js"></script>
+    <script src="js/auth.js?v=6"></script>
     <script src="js/admin-owner.js"></script>
     <script src="js/ui-components.js"></script>
     <script src="js/banner.js"></script>
@@ -1611,6 +1625,7 @@ function switchPanel(name) {
     if (name === 'browse') AdminBrowse.load();
     if (name === 'catalog') {const id=new URLSearchParams(location.search).get('id');if(id)AdminCatalog.open(id);else AdminCatalog.load();}
     if (name === 'downloads') AdminDownloads.load();
+    if (name === 'users') AdminUsers.load();
     if (name === 'user-pricing') AdminUserPricing.load();
     if (name === 'paypal-settings') {
         loadPaypalSettings();
@@ -3076,5 +3091,6 @@ async function cancelPayment(orderId, btn) {
 
 function esc(s) { return Utils.escapeHtml(s); }
 </script>
+<script src="js/admin-users.js"></script>
 </body>
 </html>

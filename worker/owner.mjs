@@ -1,3 +1,4 @@
+import { ensureCustomer, customerRoutes, adminCustomers } from './customer-accounts.mjs';
 import { manualRoutes, manualConfig } from './manual-auth.mjs';
 import { catalogPublic, catalogAdmin, catalogOrderItems } from './catalog.mjs';
 import { efiModes, efiTxid, efiTxidValid, efiCreateCharge, efiGetCharge, efiRegisterWebhook, efiTestConnection, efiCertBound, efiTransport } from './efi-pix.mjs';
@@ -43,7 +44,7 @@ async function googleClaims(token, env, nonce) {
   if(p.aud!==env.GOOGLE_CLIENT_ID)throw new Error('cliente');
   if(!Number.isFinite(p.exp)||p.exp<=now()||!Number.isFinite(p.iat)||p.iat>now()+60)throw new Error('validade');
   if(p.nonce!==nonce)throw new Error('desafio');
-  if(p.email_verified!==true||typeof p.email!=='string'||typeof p.sub!=='string'||!p.sub)throw new Error('email');
+  if(p.email_verified!==true||typeof p.email!=='string'||typeof p.sub!=='string'||!p.sub||p.sub.startsWith('manual:'))throw new Error('email');
   const jwk=(await googleKeys(h.kid)).find(k=>k.kid===h.kid);
   if(!jwk)throw new Error('chaves');
   const key=await importGoogleKey(jwk);
@@ -122,12 +123,17 @@ async function siteSession(r,env){
  const token=getCookie(r,'site_session');
  if(!/^[a-f0-9]{64}$/.test(token))return null;
  const row=await env.DB.prepare('SELECT google_sub,profile,expires_at FROM owner_site_sessions WHERE token_hash=? AND expires_at>?').bind(await digest(token),now()).first();
- return row?{sub:row.google_sub,user:JSON.parse(row.profile),expiresAt:row.expires_at}:null;
+ if(!row)return null;
+ const user=JSON.parse(row.profile),account=await ensureCustomer(env.DB,row.google_sub,user);
+ if(!account||account.blocked)return null;
+ return {sub:row.google_sub,user,account,tokenHash:await digest(token),expiresAt:row.expires_at};
 }
 async function siteAuth(r,env,path,method){
  const db=env.DB;
  if(path===PREFIX+'/site/providers'&&method==='GET')return json(manualConfig(env));
- const manual=await manualRoutes(r,env,path,method,body,async ({sub,user})=>{
+ const accountResponse=await customerRoutes(r,env,path,method,{session:()=>siteSession(r,env),body,random,digest,google:googleClaims});if(accountResponse)return accountResponse;
+ const manual=await manualRoutes(r,env,path,method,body,async ({sub,user,details})=>{
+  const account=await ensureCustomer(db,sub,user,details);if(!account||account.blocked)return null;
   const token=random(),expiresAt=now()+TTL;
   await db.batch([db.prepare('DELETE FROM owner_site_sessions WHERE expires_at<=?').bind(now()),db.prepare('INSERT INTO owner_site_sessions(token_hash,google_sub,profile,expires_at) VALUES(?,?,?,?)').bind(await digest(token),sub,JSON.stringify(user),expiresAt)]);
   return {data:{user,expiresAt},cookie:cookie('site_session',token,TTL)};
@@ -149,6 +155,7 @@ async function siteAuth(r,env,path,method){
   if(!consumed.meta.changes)return error('Login já utilizado. Tente novamente.',401);
   const email=claims.email.toLowerCase(), user={email,name:clean(claims.name,120)||email,picture:'',provider:'google',isAdmin:allow(env).includes(email)};
   try{const p=new URL(claims.picture);if(p.protocol==='https:'&&(p.hostname==='googleusercontent.com'||p.hostname.endsWith('.googleusercontent.com')))user.picture=p.href;}catch{}
+  const account=await ensureCustomer(db,claims.sub,user);if(!account||account.blocked)return error('Conta indisponível.',403);
   const token=random(), expiresAt=now()+TTL;
   await db.batch([db.prepare('DELETE FROM owner_site_sessions WHERE expires_at<=?').bind(now()),db.prepare('INSERT INTO owner_site_sessions(token_hash,google_sub,profile,expires_at) VALUES(?,?,?,?)').bind(await digest(token),claims.sub,JSON.stringify(user),expiresAt)]);
   return json({user,expiresAt},200,{'Set-Cookie':cookie('site_session',token,TTL)});
@@ -206,10 +213,10 @@ async function publicOrders(r,env,path,method){
   return json({orderId:o.id,linksAvailable:false,checkoutAvailable},201);
  }
  if(match){
-  const row=await db.prepare('SELECT o.data FROM owner_orders o JOIN owner_order_identity i ON i.order_id=o.id WHERE o.id=? AND i.google_sub=?').bind(match[1],s.sub).first();
+  const row=await db.prepare('SELECT o.data FROM owner_orders o JOIN owner_order_identity i ON i.order_id=o.id WHERE o.id=? AND i.google_sub IN (SELECT subject FROM owner_customer_identities WHERE account_id=(SELECT account_id FROM owner_customer_identities WHERE subject=?))').bind(match[1],s.sub).first();
   return row?json(await pricedOrder(env,orderView(JSON.parse(row.data)),await paymentConfig(env))):error('Pedido não encontrado.',404);
  }
- const rows=await db.prepare('SELECT o.data FROM owner_order_identity i JOIN owner_orders o ON o.id=i.order_id WHERE i.google_sub=? ORDER BY i.created_at DESC LIMIT 500').bind(s.sub).all();
+ const rows=await db.prepare('SELECT o.data FROM owner_order_identity i JOIN owner_orders o ON o.id=i.order_id WHERE i.google_sub IN (SELECT subject FROM owner_customer_identities WHERE account_id=(SELECT account_id FROM owner_customer_identities WHERE subject=?)) ORDER BY i.created_at DESC LIMIT 500').bind(s.sub).all();
  return json({orders:rows.results.map(x=>orderView(JSON.parse(x.data)))});
 }
 function linkExpiry(hours){
@@ -458,11 +465,11 @@ async function mpCall(env,path,opts={}){
  return paymentFetch('https://api.mercadopago.com'+path,{...opts,headers:{Authorization:'Bearer '+c.mp_access_token,'Content-Type':'application/json',...opts.headers}});
 }
 async function paymentRow(db,id,sub){
- return sub?db.prepare('SELECT o.data FROM owner_orders o JOIN owner_order_identity i ON o.id=i.order_id WHERE o.id=? AND i.google_sub=?').bind(id,sub).first():db.prepare('SELECT data FROM owner_orders WHERE id=?').bind(id).first();
+ return sub?db.prepare('SELECT o.data FROM owner_orders o JOIN owner_order_identity i ON o.id=i.order_id WHERE o.id=? AND i.google_sub IN (SELECT subject FROM owner_customer_identities WHERE account_id=(SELECT account_id FROM owner_customer_identities WHERE subject=?))').bind(id,sub).first():db.prepare('SELECT data FROM owner_orders WHERE id=?').bind(id).first();
 }
 async function paymentRowByProvider(db,provider,id,sub){
  const col=provider==='paypal'?'paypalOrderId':'mpPaymentId';
- const q="SELECT o.data FROM owner_orders o "+(sub?'JOIN owner_order_identity i ON o.id=i.order_id ':'')+"WHERE json_extract(o.data,'$.payment."+col+"')=?"+(sub?' AND i.google_sub=?':'');
+ const q="SELECT o.data FROM owner_orders o "+(sub?'JOIN owner_order_identity i ON o.id=i.order_id ':'')+"WHERE json_extract(o.data,'$.payment."+col+"')=?"+(sub?' AND i.google_sub IN (SELECT subject FROM owner_customer_identities WHERE account_id=(SELECT account_id FROM owner_customer_identities WHERE subject=?))':'');
  return db.prepare(q).bind(...(sub?[id,sub]:[id])).first();
 }
 async function updatePayment(db,id,attempt,fn){
@@ -853,7 +860,7 @@ async function downloadRequest(r,env,path,method){
   row=await db.prepare('SELECT data FROM owner_orders WHERE id=?').bind(id).first();
  }else{
   const s=await siteSession(r,env);if(!s)return error('Faça login para acessar este arquivo.',401);
-  row=await db.prepare('SELECT o.data FROM owner_orders o JOIN owner_order_identity i ON i.order_id=o.id WHERE o.id=? AND i.google_sub=?').bind(id,s.sub).first();
+  row=await db.prepare('SELECT o.data FROM owner_orders o JOIN owner_order_identity i ON i.order_id=o.id WHERE o.id=? AND i.google_sub IN (SELECT subject FROM owner_customer_identities WHERE account_id=(SELECT account_id FROM owner_customer_identities WHERE subject=?))').bind(id,s.sub).first();
  }
  if(!row)return error('Pedido não encontrado.',404);
  const o=JSON.parse(row.data),item=o.items?.[index],link=item?.link;
@@ -928,7 +935,7 @@ const efiStatusResponse=o=>({
 });
 async function efiRowByTxid(db,txid,sub=null){
  const sql=sub
-  ?"SELECT o.id,o.data FROM owner_orders o JOIN owner_order_identity i ON i.order_id=o.id WHERE i.google_sub=? AND json_extract(o.data,'$.payment.provider')='efi' AND json_extract(o.data,'$.payment.efiTxid')=?"
+  ?"SELECT o.id,o.data FROM owner_orders o JOIN owner_order_identity i ON i.order_id=o.id WHERE i.google_sub IN (SELECT subject FROM owner_customer_identities WHERE account_id=(SELECT account_id FROM owner_customer_identities WHERE subject=?)) AND json_extract(o.data,'$.payment.provider')='efi' AND json_extract(o.data,'$.payment.efiTxid')=?"
   :"SELECT id,data FROM owner_orders WHERE json_extract(data,'$.payment.provider')='efi' AND json_extract(data,'$.payment.efiTxid')=?";
  return sub?db.prepare(sql).bind(sub,txid).first():db.prepare(sql).bind(txid).first();
 }
@@ -1197,6 +1204,7 @@ export default {async fetch(request,env){
     }
     const session=await currentSession(request,env);
     if(!session)return error('Faça login para continuar.',401);
+    const usersResponse=await adminCustomers(request,env,path,method,body);if(usersResponse)return usersResponse;
     const catalogSettings=await catalogAdmin(request,env,path,method);if(catalogSettings)return catalogSettings;
     const logsResponse=await adminDownloads(request,env,path,method);if(logsResponse)return logsResponse;
     const settingsResponse=await adminSettings(request,env,path,method,session);if(settingsResponse)return settingsResponse;

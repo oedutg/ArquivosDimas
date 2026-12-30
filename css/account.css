@@ -1,0 +1,13 @@
+.account-main{width:min(100% - 32px,660px);margin:24px auto 96px;color:inherit}
+.account-main[hidden],.account-form[hidden],#account-link[hidden]{display:none}
+.account-card{border:1px solid rgba(128,128,128,.25);background:rgba(128,128,128,.07);border-radius:16px;padding:20px;margin:16px 0;overflow-wrap:anywhere}
+.account-card h2{font-size:1.1rem;margin:0 0 14px}
+.account-form{display:grid;gap:14px}
+.account-form label{display:grid;gap:6px;font-size:.9rem}
+.account-form input{width:100%;box-sizing:border-box;min-height:44px}
+.account-card .button,.account-orders{min-height:42px;white-space:normal}
+.account-muted{font-size:.85rem;opacity:.72;line-height:1.45}
+.account-identity{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid rgba(128,128,128,.2)}
+.account-identity span{min-width:0;overflow-wrap:anywhere}
+.account-revoke{margin-top:15px}
+#account-status{min-height:1.2em;overflow-wrap:anywhere}

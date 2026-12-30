@@ -10,6 +10,8 @@ sql.exec(readFileSync(new URL('./migrations/0003_site_orders.sql', import.meta.u
 sql.exec(readFileSync(new URL('./migrations/0004_admin_settings.sql', import.meta.url), 'utf8'));
 sql.exec(readFileSync(new URL('./migrations/0005_download_log.sql', import.meta.url), 'utf8'));
 sql.exec(readFileSync(new URL('./migrations/0006_payment_indexes.sql', import.meta.url), 'utf8'));
+sql.exec(readFileSync(new URL('./migrations/0008_manual_auth.sql',import.meta.url),'utf8'));
+sql.exec(readFileSync(new URL('./migrations/0013_customer_accounts.sql',import.meta.url),'utf8'));
 const DB = {
  prepare(q) {
   let args = [];

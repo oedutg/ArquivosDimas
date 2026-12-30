@@ -25,8 +25,8 @@ for (const [file,path] of Object.entries(pages)) {
   assert.match(html, /name="description" content="[^"]+"/,file);
   assert.ok(!html.includes('workers.dev'),file);
 }
-for (const file of ['admin.html','my-requests.html','request-detail.html','storage.html','detail.html','match.html','watch.html','event.html']) {
+for (const file of ['account.html','admin.html','my-requests.html','request-detail.html','storage.html','detail.html','match.html','watch.html','event.html']) {
   assert.match(read(file).split('</head>')[0], /name="robots" content="noindex(?:, nofollow)?"/,file);
   assert.ok(!urls.includes(origin+'/'+file.replace('.html','')),file);
 }
-console.log('SEO: 7 URLs públicas e 8 páginas não indexáveis verificadas.');
+console.log('SEO: 7 URLs públicas e 9 páginas não indexáveis verificadas.');

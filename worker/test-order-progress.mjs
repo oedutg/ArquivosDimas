@@ -61,6 +61,6 @@ for(const key of ['requestProgressPayment','requestProgressPreparation','request
 for (const html of [detail,list]) {
   for (const [,script] of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) if(script.trim()) new vm.Script(script);
   assert.ok(html.includes('js/ui-components.js?v=progress1'));
-  assert.ok(html.includes('js/translation.js?v=progress1'));
+  assert.ok(/js\/translation\.js\?v=[\w-]+/.test(html));
 }
 console.log('PASS: order progress and both customer views, 15 states, accessible stepper, translations and script syntax.');

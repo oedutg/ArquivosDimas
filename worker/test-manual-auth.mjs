@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import worker from './owner.mjs';
 const sql=new DatabaseSync(':memory:');
 sql.exec('CREATE TABLE owner_sessions(token_hash TEXT PRIMARY KEY,email TEXT,expires_at INTEGER);CREATE TABLE owner_login_challenges(nonce_hash TEXT PRIMARY KEY,expires_at INTEGER);CREATE TABLE owner_orders(id TEXT PRIMARY KEY,data TEXT);');
-for(const f of ['0003_site_orders','0004_admin_settings','0005_download_log','0006_payment_indexes','0007_catalog','0008_manual_auth','0009_catalog_public_ids','0010_browse_competitions','0011_catalog_sports','0012_catalog_changelog'])sql.exec(readFileSync(new URL('./migrations/'+f+'.sql',import.meta.url),'utf8'));
+for(const f of ['0003_site_orders','0004_admin_settings','0005_download_log','0006_payment_indexes','0007_catalog','0008_manual_auth','0009_catalog_public_ids','0010_browse_competitions','0011_catalog_sports','0012_catalog_changelog','0013_customer_accounts'])sql.exec(readFileSync(new URL('./migrations/'+f+'.sql',import.meta.url),'utf8'));
 sql.exec("INSERT INTO owner_catalog_games(id,date,home,away) VALUES('g','2025-01-01','Home','Away');INSERT INTO owner_catalog_sources(id,game_id,station,active) VALUES('src','g','TV',1);");
 const DB={prepare(q){let args=[];return{bind(...v){args=v;return this},async first(){return sql.prepare(q).get(...args)||null},async all(){return{results:sql.prepare(q).all(...args)}},async run(){return{meta:{changes:Number(sql.prepare(q).run(...args).changes)}}}}},async batch(stmts){sql.exec('BEGIN');try{const result=[];for(const s of stmts)result.push(await s.run());sql.exec('COMMIT');return result}catch(e){sql.exec('ROLLBACK');throw e}}};
 const origin=process.env.TEST_SITE_ORIGIN||'https://arquivosdimas.ribeiroarthurdimas.workers.dev',env={DB,GOOGLE_CLIENT_ID:'test',ADMIN_EMAILS:'admin@example.com',TURNSTILE_SECRET:'fake',PASSWORD_PEPPER:'ab'.repeat(32)};
@@ -12,7 +12,7 @@ let resultMode='ok';
 globalThis.fetch=async(url,opt)=>{assert.equal(url,'https://challenges.cloudflare.com/turnstile/v0/siteverify');assert.equal(opt.redirect,'manual','Workers compatibility date 2026-12-17 does not support redirect:error by default');assert.equal(opt.body.get('secret'),'fake');assert.ok(opt.body.get('idempotency_key'));assert.equal(opt.body.has('remoteip'),false);const token=opt.body.get('response');if(resultMode==='config')return Response.json({success:false,'error-codes':['invalid-input-secret']});if(resultMode==='network')throw Error('network');if(resultMode==='redirect')return new Response(null,{status:302,headers:{Location:'https://other.example/'}});return Response.json({success:resultMode!=='failed',hostname:resultMode==='host'?'evil.example':new URL(origin).hostname,action:token.startsWith('s')?'signup':'login'});};
 const req=(path,method='GET',data,cookie='',source=origin)=>worker.fetch(new Request(origin+'/api/owner'+path,{method,headers:{Origin:source,Cookie:cookie,'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.12'},...(data===undefined?{}:{body:JSON.stringify(data)})}),env);
 const pass='Test8!xy',email='admin@example.com';
-const signup={name:'User',email,password:pass,confirm:pass,captcha:'s-1'};
+const signup={name:'User',email,emailConfirm:email,phone:'123456789',telegram:'@example',country:'Brasil',password:pass,confirm:pass,captcha:'s-1'};
 assert.equal((await (await req('/site/providers')).json()).manual,true);
 assert.equal((await req('/site/password/signup','POST',{...signup,captcha:'s-bad'},'','https://evil.example')).status,403);
 assert.equal((await req('/site/password/signup','POST',{...signup,password:'1234567',confirm:'1234567'})).status,400);
@@ -41,3 +41,66 @@ for(let n=0;n<7;n++)await req('/site/password/login','POST',{email,password:'wro
 assert.equal((await req('/site/password/login','POST',{email,password:pass,captcha:'l-final'})).status,429);
 assert.equal((await req('/site/logout','POST',{},second)).status,200);assert.equal((await req('/site/session','GET',undefined,second)).status,401);
 console.log('PASS: signup, login, private identity, replay, CAPTCHA host and action, hash, rate limit, admin isolation, orders, logout.');
+// Existing accounts with the same address must remain separate until both credentials are proven.
+const captchaFetch=globalThis.fetch;
+const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
+const jwk={...await crypto.subtle.exportKey('jwk',keys.publicKey),kid:'account-test'};
+globalThis.fetch=(url,opt)=>String(url)==='https://www.googleapis.com/oauth2/v3/certs'?Promise.resolve(Response.json({keys:[jwk]})):captchaFetch(url,opt);
+async function jwt(nonce,sub='google-1',address=email){
+ const t=Math.floor(Date.now()/1000),b=x=>Buffer.from(x).toString('base64url');
+ const data=b(JSON.stringify({alg:'RS256',kid:jwk.kid}))+'.'+b(JSON.stringify({iss:'https://accounts.google.com',aud:'test',nonce,sub,email:address,email_verified:true,name:'Google User',iat:t,exp:t+300}));
+ return data+'.'+b(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',keys.privateKey,new TextEncoder().encode(data)));
+}
+async function googleLogin(sub='google-1'){
+ const {nonce}=await (await req('/site/config')).json();const res=await req('/site/login','POST',{nonce,credential:await jwt(nonce,sub)});assert.equal(res.status,200);
+ return res.headers.getSetCookie()[0].split(';')[0];
+}
+const google=await googleLogin(),other=await googleLogin('google-2');
+const accountPath='/site/account';
+assert.equal((await req(accountPath)).status,401);
+const manualAccount=(await (await req(accountPath,'GET',undefined,first)).json()).account;
+assert.equal(manualAccount.phone,'123456789');
+assert.equal(manualAccount.email_verified,0);
+assert.equal((await req(accountPath,'PUT',{name:'New name',phone:'555',telegram:'@new',country:'Brasil',email:'forged@example.com',email_verified:1},first)).status,200);
+assert.equal((await (await req(accountPath,'GET',undefined,first)).json()).account.email_verified,0);
+assert.equal((await req('/orders/'+orderId,'GET',undefined,google)).status,404);
+const googleOrder=await req('/orders','POST',{contact:{channel:'email',value:email},items:[{id:'src',sport:'football'}]},google);
+assert.equal(googleOrder.status,201);const googleOrderId=(await googleOrder.json()).orderId;
+assert.equal((await req('/orders/'+googleOrderId,'GET',undefined,first)).status,404);
+async function challenge(cookie,sub='google-1',address=email){const {nonce}=await (await req(accountPath+'/google-challenge','POST',{},cookie)).json();return {nonce,credential:await jwt(nonce,sub,address)};}
+const proof=await challenge(first);
+assert.equal((await req(accountPath+'/link','POST',{...proof,email,password:pass},other)).status,403,'challenge bound to session');
+const wrongProof=await challenge(first);
+assert.equal((await req(accountPath+'/link','POST',{...wrongProof,email,password:'wrong'},first)).status,403);
+assert.equal((await req(accountPath+'/link','POST',{...wrongProof,email,password:pass},first)).status,403,'nonce consumed after attempted proof');
+const linked=await req(accountPath+'/link','POST',{...proof,email,password:pass},first);
+assert.equal(linked.status,200,await linked.clone().text());
+const a=(await linked.json()).account;assert.equal(a.identities.length,2);assert.equal(a.email_verified,1);assert.equal(a.phone,'555');
+assert.equal((await req('/orders/'+googleOrderId,'GET',undefined,first)).status,200);
+assert.equal((await req('/site/session','GET',undefined,google)).status,401,'old sessions revoked');
+const googleAgain=await googleLogin();assert.equal((await req('/orders/'+orderId,'GET',undefined,googleAgain)).status,200);
+assert.equal((await req('/orders/'+orderId,'GET',undefined,other)).status,404);
+const competing=await challenge(first,'google-2');
+assert.equal((await req(accountPath+'/link','POST',{...competing,email,password:pass},first)).status,409);
+const emailProof=await challenge(first,'google-1','verified-new@example.com');
+assert.equal((await req(accountPath+'/email','POST',emailProof,first)).status,200);
+assert.equal((await (await req(accountPath,'GET',undefined,first)).json()).account.email,'verified-new@example.com');
+assert.equal((await req(accountPath+'/email','POST',await challenge(first,'google-2'),first)).status,403);
+const newPassword='NewTest8!xy';
+assert.equal((await req(accountPath+'/password','POST',{current:pass,password:newPassword,confirm:newPassword},first)).status,200);
+assert.equal((await req('/site/session','GET',undefined,googleAgain)).status,401);
+assert.equal((await req('/site/session','GET',undefined,first)).status,200);
+// Admin API is independent and reveals no credentials.
+const adminToken='b'.repeat(64),adminHash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(adminToken))).toString('hex');
+sql.prepare('INSERT INTO owner_sessions VALUES(?,?,?)').run(adminHash,email,Math.floor(Date.now()/1000)+600);
+const adminCookie='owner_session='+adminToken;
+assert.equal((await req('/admin/users','GET',undefined,first)).status,401);
+const users=await (await req('/admin/users?q=verified-new','GET',undefined,adminCookie)).json();assert.equal(users.users.length,1);assert.equal(users.users[0].orders,2);assert.ok(!JSON.stringify(users).includes('password_hash'));
+const details=await (await req('/admin/users/detail?id='+encodeURIComponent(a.id),'GET',undefined,adminCookie)).json();assert.equal(details.orders.length,2);
+assert.equal((await req('/admin/users/block','PUT',{id:a.id,blocked:true},adminCookie)).status,200);
+assert.equal((await req('/site/session','GET',undefined,first)).status,401);
+const {nonce}=await (await req('/site/config')).json();assert.equal((await req('/site/login','POST',{nonce,credential:await jwt(nonce)},'')).status,403);
+assert.equal((await req('/admin/users/block','PUT',{id:a.id,blocked:false},adminCookie)).status,200);
+assert.equal((await req('/orders/'+orderId,'GET',undefined,await googleLogin())).status,200);
+assert.equal(sql.prepare('SELECT google_sub FROM owner_order_identity WHERE order_id=?').get(orderId).google_sub,'manual:'+row.id);
+console.log('PASS: profile, same-email separation, dual proof, nonce isolation/replay, unified history, email proof, password change, admin isolation and blocking.');

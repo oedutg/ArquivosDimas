@@ -230,6 +230,7 @@ CONFIG._setupHeaderUser = async function (container) {
             <div class="hu-pop" hidden>
                 <div class="hu-menu" role="menu">
                     <div class="hu-name">${esc(name)}</div>
+                    <a role="menuitem" class="hu-item" href="account.html">${tr('accountTitle')}</a>
                     <a role="menuitem" class="hu-item" href="my-requests.html">${tr('myrequests')}</a>
                     <button type="button" role="menuitem" class="hu-item hu-logout">${tr('requestLogout')}</button>
                 </div>

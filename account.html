@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex"><meta name="color-scheme" content="light dark">
+<title>Minha conta — Arquivos Dimas</title>
+<link rel="icon" href="/icons/favicon.svg?v=3"><link rel="stylesheet" href="css/theme.css?v=4"><link rel="stylesheet" href="css/components.css?v=3"><link rel="stylesheet" href="css/request.css"><link rel="stylesheet" href="css/admin.css"><link rel="stylesheet" href="css/utilities.css"><link rel="stylesheet" href="css/ui-components.css"><link rel="stylesheet" href="css/account.css">
+</head>
+<body>
+<header><div class="header-frame" id="header" data-title-key="accountTitle" data-back="true" data-reqbtn="false"></div></header>
+<div id="account-auth" class="auth-gate"><h2>Minha conta</h2><p>Entre para gerenciar seus dados e métodos de acesso.</p><button id="account-login-google" class="om-oauth-btn om-google">Entrar com Google</button></div>
+<main id="account-main" class="account-main" hidden>
+<h1 class="page-heading">Minha conta</h1>
+<p id="account-status" role="status" aria-live="polite"></p>
+<section class="account-card"><h2>Informações pessoais</h2>
+<form id="account-profile" class="account-form">
+<label>Nome<input class="field" name="name" autocomplete="name" maxlength="120" required></label>
+<label>WhatsApp / telefone (opcional)<input class="field" name="phone" type="tel" autocomplete="tel" maxlength="40"></label>
+<label>Telegram (opcional)<input class="field" name="telegram" maxlength="100"></label>
+<label>País (opcional)<input class="field" name="country" autocomplete="country-name" maxlength="80"></label>
+<button class="button" type="submit">Salvar informações</button>
+</form></section>
+<section class="account-card"><h2>E-mail principal</h2><p id="account-email"></p><p id="account-email-note" class="account-muted"></p><button class="button" id="account-email-update" type="button" hidden>Atualizar e-mail pelo Google</button><div id="account-email-google"></div></section>
+<section class="account-card"><h2>Métodos de acesso</h2><div id="account-identities"></div>
+<div id="account-link">
+<p class="account-muted">Vincule sua conta por e-mail e senha à conta Google. Confirme as duas para reunir seus pedidos. O e-mail Google verificado se torna o principal, mas o login por senha mantém seu endereço original.</p>
+<form id="account-link-form" class="account-form">
+<label>E-mail da conta por senha<input class="field" type="email" name="email" autocomplete="username" required maxlength="254"></label>
+<label>Senha dessa conta<input class="field" type="password" name="password" autocomplete="current-password" required maxlength="128"></label>
+<button class="button" type="submit">Confirmar com Google</button>
+<div id="account-google-link"></div>
+</form></div>
+</section>
+<section class="account-card"><h2>Segurança</h2>
+<form id="account-password" class="account-form" hidden>
+<label>Senha atual<input class="field" type="password" name="current" autocomplete="current-password" required maxlength="128"></label>
+<label>Nova senha<input class="field" type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="128"></label>
+<label>Confirmar nova senha<input class="field" type="password" name="confirm" autocomplete="new-password" required minlength="8" maxlength="128"></label>
+<button class="button" type="submit">Alterar senha</button></form>
+<button class="button account-revoke" type="button" id="account-revoke">Encerrar outras sessões</button>
+</section>
+<a href="my-requests.html" class="button account-orders">Meus pedidos</a>
+</main><div id="footer"></div>
+<script src="js/config.js?v=4"></script><script src="js/translation.js?v=account1"></script><script src="js/utils.js"></script><script src="js/auth.js?v=6"></script><script src="js/ui-components.js?v=progress1"></script><script src="js/account.js"></script>
+</body></html>

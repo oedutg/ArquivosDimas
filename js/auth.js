@@ -19,13 +19,13 @@ const Auth = (() => {
    const open=document.createElement('button');open.type='button';open.className='om-oauth-btn om-google';open.style.cssText='width:100%;justify-content:center;min-height:44px;margin:0';open.textContent='Entrar com e-mail e senha';wrap.append(open);button.after(wrap);
    let widget=null,mode='login',generation=0,busy=false,token='',form;
    function removeWidget(){if(widget!==null){try{window.turnstile?.remove(widget);}catch{}widget=null;}token='';}
-   function labelField(label,name,type,autocomplete,min=0){const l=document.createElement('label');l.style.cssText='display:grid;gap:5px;font-size:.85rem;font-weight:500;min-width:0';l.textContent=label;const i=document.createElement('input');i.name=name;i.type=type;i.autocomplete=autocomplete;i.required=true;if(min)i.minLength=min;i.maxLength=type==='password'?128:name==='email'?254:120;i.style.cssText='box-sizing:border-box;width:100%;min-width:0;min-height:44px;border-radius:9px;border:1px solid rgba(128,128,128,.36);background:rgba(128,128,128,.12);color:inherit;padding:10px 12px;font:inherit';l.append(i);form.append(l);return i;}
+   function labelField(label,name,type,autocomplete,min=0,required=true,max=120){const l=document.createElement('label');l.style.cssText='display:grid;gap:5px;font-size:.85rem;font-weight:500;min-width:0';l.textContent=label;const i=document.createElement('input');i.name=name;i.type=type;i.autocomplete=autocomplete;i.required=required;if(min)i.minLength=min;i.maxLength=type==='password'?128:type==='email'?254:max;i.style.cssText='box-sizing:border-box;width:100%;min-width:0;min-height:44px;border-radius:9px;border:1px solid rgba(128,128,128,.36);background:rgba(128,128,128,.12);color:inherit;padding:10px 12px;font:inherit';l.append(i);form.append(l);return i;}
    async function render(){
     const version=++generation;removeWidget();form?.remove();open.hidden=true;
     form=document.createElement('form');form.style.cssText='display:grid;gap:12px;padding:14px;background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.25);border-radius:13px;box-sizing:border-box;width:100%;min-width:0';wrap.append(form);
     const h=document.createElement('strong');h.textContent=mode==='signup'?'Criar conta':'Entrar na sua conta';form.append(h);
     if(mode==='signup')labelField('Nome','name','text','name');
-    labelField('E-mail','email','email','email');labelField('Senha','password','password',mode==='signup'?'new-password':'current-password',mode==='signup'?8:0);
+    labelField('E-mail','email','email','email');if(mode==='signup'){labelField('Confirmar e-mail','emailConfirm','email','off');labelField('WhatsApp / telefone (opcional)','phone','tel','tel',0,false,40);labelField('Telegram (opcional)','telegram','text','off',0,false,100);labelField('País (opcional)','country','text','country-name',0,false,80);}labelField('Senha','password','password',mode==='signup'?'new-password':'current-password',mode==='signup'?8:0);
     if(mode==='signup'){labelField('Confirmar senha','confirm','password','new-password',8);const tip=document.createElement('small');tip.style.opacity='.72';tip.textContent='Use pelo menos 8 caracteres. Guarde sua senha: a recuperação por e-mail ainda não está disponível.';form.append(tip);}
     const host=document.createElement('div');host.style.cssText='display:flex;justify-content:center;min-width:0;width:100%;overflow:visible';form.append(host);
     const status=document.createElement('div');status.setAttribute('role','status');status.style.cssText='font-size:.8rem;line-height:1.35;color:#ff9999';form.append(status);
@@ -38,7 +38,7 @@ const Auth = (() => {
     }
     form.onsubmit=async e=>{
      e.preventDefault();if(busy||!token)return;
-     const data=Object.fromEntries(new FormData(form));if(mode==='signup'&&data.password!==data.confirm){status.textContent='As senhas precisam ser iguais.';return;}
+     const data=Object.fromEntries(new FormData(form));if(mode==='signup'&&data.email.trim().toLowerCase()!==data.emailConfirm.trim().toLowerCase()){status.textContent='Os e-mails precisam ser iguais.';return;}if(mode==='signup'&&data.password!==data.confirm){status.textContent='As senhas precisam ser iguais.';return;}
      data.captcha=token;token='';busy=true;submit.disabled=true;switchMode.disabled=true;status.textContent='';try{
       const d=await request('/site/password/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});removeWidget();form.reset();save(d);initialized=true;changed();onSuccess?.(user,d);
      }catch(err){status.textContent=err.message;token='';try{window.turnstile.reset(widget);}catch{}}
@@ -74,6 +74,12 @@ const Auth = (() => {
   throw Error('O login do Google não carregou. Tente novamente.');
  }
  const site={
+  async linkGoogle(host,callback){
+   const [cfg]=await Promise.all([request('/site/account/google-challenge',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),googleReady()]);
+   host.replaceChildren();
+   google.accounts.id.initialize({client_id:cfg.clientId,nonce:cfg.nonce,auto_select:false,callback:response=>callback({credential:response.credential,nonce:cfg.nonce})});
+   google.accounts.id.renderButton(host,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',locale:'pt-BR'});
+  },
   get user(){return user;},
   get isLoggedIn(){return !!user&&expiresAt>Date.now()/1000;},
   restore(){
@@ -82,7 +88,7 @@ const Auth = (() => {
   },
   async login({onSuccess,onError}={}){
    const fail=onError||notify;
-   const button=['om-login-google','rq-login-google','rd-login-google'].map(id=>document.getElementById(id)).find(el=>el&&el.getClientRects().length);
+   const button=['om-login-google','rq-login-google','rd-login-google','account-login-google'].map(id=>document.getElementById(id)).find(el=>el&&el.getClientRects().length);
    if(!button){fail('Botão de login indisponível. Atualize a página.');return;}
    void renderProviders(button,onSuccess,onError);
    if(preparing.has(button))return;preparing.add(button);
