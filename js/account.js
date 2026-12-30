@@ -91,10 +91,15 @@
   busy(dialog,true);dialogStatus(dialog,'Aguarde...');
   try{await fn();}catch(e){dialogStatus(dialog,e.message,true);}finally{busy(dialog,false);}
  }
+ function setPasswordVisibility(toggle,visible){
+  const field=$(toggle.dataset.passwordToggle);if(!field)return;
+  field.type=visible?'text':'password';toggle.textContent=visible?'Ocultar':'Mostrar';toggle.setAttribute('aria-pressed',String(visible));toggle.setAttribute('aria-label',(visible?'Ocultar ':'Mostrar ')+toggle.dataset.passwordLabel);
+ }
+ document.querySelectorAll('[data-password-toggle]').forEach(toggle=>toggle.addEventListener('click',()=>{const field=$(toggle.dataset.passwordToggle);if(field)setPasswordVisibility(toggle,field.type==='password');}));
  for(const dialog of document.querySelectorAll('.account-dialog')){
   dialog.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>{if(dialog.dataset.busy!=='true')closeDialog(dialog);}));
   dialog.addEventListener('cancel',e=>{if(dialog.dataset.busy==='true')e.preventDefault();});
-  dialog.addEventListener('close',()=>{proofGeneration++;dialogStatus(dialog,'');dialog.querySelectorAll('input[type="password"]').forEach(input=>input.value='');dialog.querySelectorAll('.account-google-host').forEach(host=>host.replaceChildren());});
+  dialog.addEventListener('close',()=>{proofGeneration++;dialogStatus(dialog,'');dialog.querySelectorAll('input[data-password-field]').forEach(input=>{input.type='password';input.value='';});dialog.querySelectorAll('[data-password-toggle]').forEach(toggle=>setPasswordVisibility(toggle,false));dialog.querySelectorAll('.account-google-host').forEach(host=>host.replaceChildren());});
  }
  document.querySelectorAll('[data-edit]').forEach(button=>button.addEventListener('click',()=>{
   if(!account)return;const key=button.dataset.edit;if(key==='email'){openEmail();return;}
@@ -127,7 +132,7 @@
   void action(dialog,()=>startProof(dialog,'account-google-link',async proof=>{
    if(!link.elements.email.value.trim()||!link.elements.password.value)throw Error('Preencha o e-mail e a senha da conta.');
    // Read password only when the Google proof arrives; clear it before sending.
-   const data={email:link.elements.email.value,password:link.elements.password.value};link.elements.password.value='';
+   const data={email:link.elements.email.value,password:link.elements.password.value};link.elements.password.value='';dialog.querySelectorAll('[data-password-toggle]').forEach(toggle=>setPasswordVisibility(toggle,false));
    render((await request('/link','POST',{...data,...proof})).account);closeDialog(dialog);status('Contas vinculadas. Seus pedidos estão reunidos.');
   }));
  };
@@ -141,7 +146,7 @@
  password.onsubmit=e=>{
   e.preventDefault();const dialog=$('account-password-dialog'),data=Object.fromEntries(new FormData(password));
   if(data.password!==data.confirm){dialogStatus(dialog,'As senhas não coincidem.',true);return;}
-  password.reset();void action(dialog,async()=>{await request('/password','POST',data);closeDialog(dialog);status('Senha alterada. Outras sessões foram encerradas.');});
+  password.reset();dialog.querySelectorAll('[data-password-toggle]').forEach(toggle=>setPasswordVisibility(toggle,false));void action(dialog,async()=>{await request('/password','POST',data);closeDialog(dialog);status('Senha alterada. Outras sessões foram encerradas.');});
  };
  $('account-revoke').onclick=()=>openDialog('account-sessions-dialog');
  $('account-revoke-confirm').onclick=()=>{const dialog=$('account-sessions-dialog');void action(dialog,async()=>{await request('/sessions/revoke','POST',{});closeDialog(dialog);status('Outras sessões encerradas.');});};
