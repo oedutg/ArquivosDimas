@@ -70,7 +70,7 @@ sql.prepare('DELETE FROM owner_catalog_sources WHERE game_id=?').run(mid);
 sql.prepare('DELETE FROM owner_catalog_games WHERE id IN (?,?)').run(mid,iid);
 const gp=await req('/admin/catalog','POST',{sport:'motor',competition:'Fórmula 1',phase:'GP do Brasil',date:'2026-11-08',end_date:'2026-11-09',events:[{name:'Classificatória',date:'2026-11-08',station:'Band',quality:'1080p'},{name:'Corrida',date:'2026-11-09',station:'Band',commentary:'Ao vivo'}]},admin);
 assert.equal(gp.status,201,await gp.clone().text());const gid=(await gp.json()).id;
-assert.equal((await req('/admin/catalog/'+gid+'/sources','POST',{station:'Band',active:true},admin)).status,200);
+// O cadastro do GP com events já cria as duas fontes; não adicionar uma terceira fonte.
 const shown=await req('/catalog/v2/motorsport/'+gid);assert.equal(shown.status,200);const body=await shown.json();
 assert.equal(body.data.archive_event,undefined);assert.equal(body.data.competition.phase,'GP do Brasil');assert.equal(body.data.events.length,2);assert.equal(body.data.events[0].event_type,'Classificatória');assert.equal(body.data.events[0].station.name,'Band');assert.equal(body.data.events[0].technical_details.video_quality,'1080p');assert.equal(body.data.events[1].station.commentary,'Ao vivo');
 assert.equal((await req('/admin/catalog/'+gid,'DELETE',undefined,admin)).status,200);
@@ -117,7 +117,7 @@ assert.equal((await req('/orders')).status,401);
 assert.equal((await req('/site/session','GET',undefined,a)).status,200);
 const payload={user:{email:'fake@example.com'},contact:{channel:'email',value:'visitor@example.com'},items:[{id:'123',sport:'football',label:'Example',link:{url:'https://bad.example'}}]};
 assert.equal((await req('/orders','POST',payload,a,'https://evil.example')).status,403);
-const create=await req('/orders','POST',payload,a);assert.equal(create.status,201,await create.clone().text());const {orderId:id}=await create.json();
+const create=await req('/orders','POST',payload,a);assert.equal(create.status,201,await create.clone().text());const {orderId:id,checkoutAvailable}=await create.json();assert.equal(checkoutAvailable,false);
 const listing=await req('/admin/orders','GET',undefined,admin);assert.equal(listing.status,200);assert.equal((await listing.json()).orders[0].id,id);
 const get=async c=>(await (await req('/orders/'+id,'GET',undefined,c)).json());
 assert.equal((await get(a)).user.email,'visitor@example.com');
@@ -145,11 +145,14 @@ const second=await (await req('/admin/downloads?limit=1&cursor='+log.nextCursor,
 assert.equal((await req('/admin/downloads/summary','GET',undefined,a)).status,401);
 assert.equal((await req('/orders/'+id+'/links/disable-all','PUT',undefined,admin)).status,200);
 assert.equal((await get(a)).items[0].link.url,undefined);
-// Realistic simulated payment workflow: ready order, server pricing, no release before provider confirmation.
+// Realistic simulated payment workflow: pending order, server pricing, no release before provider confirmation and readiness.
 assert.equal((await req('/admin/payment-settings','PUT',{mp_access_token:'fake-mp-token',mp_public_key:'fake-public',mp_webhook_secret:'fake-wh-secret'},admin)).status,200);
 assert.equal((await req('/admin/user-pricing/visitor%40example.com','PUT',{mp:{base_amount:8},paypal:{}},admin)).status,200);
-const pixId=(await (await req('/orders','POST',payload,a)).json()).orderId;
-assert.equal((await req('/orders/'+pixId,'PUT',{status:'ready'},admin)).status,200);
+const pixNew=await (await req('/orders','POST',payload,a)).json();
+assert.equal(pixNew.checkoutAvailable,true);
+const pixId=pixNew.orderId;
+const checkoutOrder=await (await req('/orders/'+pixId,'GET',undefined,a)).json();
+assert.equal(checkoutOrder.status,'pending');assert.equal(checkoutOrder.access.showPayment,true);assert.equal(checkoutOrder.access.showLinks,false);
 assert.equal((await req('/orders/'+pixId+'/item/0/link','PUT',{url:'https://example.com/pix'},admin)).status,200);
 assert.equal((await req('/orders/'+pixId+'/links/activate-all','PUT',{expiry_hours:24},admin)).status,200);
 assert.equal((await req('/payments/create','POST',{orderId:pixId,cpf:'52998224725'},b)).status,404);
@@ -168,6 +171,8 @@ const hook=()=>worker.fetch(new Request(origin+'/api/owner/webhooks/mercadopago?
 mpBadAmount=true;assert.equal((await hook()).status,503);assert.equal((await req('/download/owner/'+pixId+'/0','GET',undefined,a)).status,403);mpBadAmount=false;
 assert.equal((await hook()).status,200);assert.equal((await hook()).status,200);
 assert.equal((await (await req('/payments/123456/status','GET',undefined,a)).json()).paid,true);
+assert.equal((await req('/download/owner/'+pixId+'/0','GET',undefined,a)).status,403);
+assert.equal((await req('/orders/'+pixId,'PUT',{status:'ready'},admin)).status,200);
 assert.equal((await req('/download/owner/'+pixId+'/0','GET',undefined,a)).status,302);
 assert.equal((await req('/admin/paypal-settings','PUT',{sandbox:{client_id:'fake-client',client_secret:'fake-secret',webhook_id:'fake-webhook'}},admin)).status,200);
 const adminSite=await login('admin@example.com','admin-site');
@@ -199,10 +204,10 @@ assert.equal((await req('/download/owner/'+liveId+'/0','GET',undefined,b)).statu
 // Individual Pix prices are validated, resolved in the Worker and snapshotted in the order.
 
 const gal='/admin/catalog/game/images', image1='https://i.ibb.co/test/one.jpg',image2='https://example-upload.app/f66215b73355410485c6.jpeg?size=large&v=1';
-const putGallery=(images,expected=[],session=admin)=>req(gal,'PUT',{images,expected},session);
+const putGallery=(images,expected=[],session=admin)=>req(gal,'PUT',{images,expected,source_id:'123'},session);
 const publicGame=()=>req('/catalog/v2/matches/football/123/detail').then(r=>r.json()).then(d=>d.data);
 sql.prepare("UPDATE owner_catalog_games SET metadata=json_patch(metadata,?) WHERE id='game'").run(JSON.stringify({details:{image:['original.jpg']}}));
-assert.deepEqual((await publicGame()).image,['original.jpg']);
+assert.equal((await publicGame()).image,undefined); // a galeria da transmissão não herda a galeria legada do jogo
 assert.equal((await putGallery([image1],[],a)).status,401);
 assert.equal((await req(gal,'PUT',{images:[image1],expected:[]},admin,'https://other.example')).status,403);
 for(const invalid of ['https://ibb.co/abc','http://i.ibb.co/test/a.jpg','https://user:pass@i.ibb.co/a.jpg','https://127.0.0.1/a.jpg','https://i.ibb.co:8080/a.jpg','https://i.ibb.co/a.jpg?x="bad','https://i.ibb.co/test/a.svg','https://i.ibb.co/test/a.jpg" onerror="alert(1)','https://i.ibb.co/../a.jpg','javascript:alert(1)'])assert.equal((await putGallery([invalid])).status,400);
@@ -210,13 +215,13 @@ assert.equal((await putGallery([image1,image1])).status,400);
 assert.equal((await putGallery(Array.from({length:7},(_,i)=>'https://i.ibb.co/test/'+i+'.jpg'))).status,400);
 assert.equal((await putGallery([image1,image2])).status,200);
 assert.deepEqual((await publicGame()).media.image,[image1,image2]);
-assert.deepEqual((await req('/admin/catalog/game','GET',undefined,admin).then(r=>r.json())).images,[image1,image2]);
+assert.deepEqual((await req('/admin/catalog/game','GET',undefined,admin).then(r=>r.json())).source_images['123'],[image1,image2]);
 assert.equal((await putGallery([image2,image1],[])).status,409);
 assert.equal((await putGallery([image2,image1],[image1,image2])).status,200);
 assert.deepEqual((await publicGame()).image,[image2,image1]);
 assert.equal((await putGallery([image1],[image2,image1])).status,200);
 assert.equal((await putGallery([],[image1])).status,200);
-assert.deepEqual((await publicGame()).image,['original.jpg']);
+assert.equal((await publicGame()).image,undefined); // a galeria da transmissão não herda a galeria legada do jogo
 assert.equal((await req('/admin/catalog/missing/images','PUT',{images:[image1],expected:[]},admin)).status,404);
 const cat='/admin/catalog/game';
 const patch=(field,value,session=admin)=>req(cat,'PATCH',{field,value},session);
@@ -249,6 +254,7 @@ assert.equal((await req('/site/logout','POST',{},a)).status,200);
 assert.equal((await req('/orders','GET',undefined,a)).status,401);
 assert.equal((await req('/orders/'+id,'DELETE',undefined,admin)).status,200);
 console.log('PASS: Google login, session isolation, CSRF, orders, admin permissions, payment credential encryption, mocked Pix and PayPal checkout, verified webhooks, idempotency, sandbox isolation, link gating, logout, delete.');
+
 
 
 

@@ -71,7 +71,7 @@
     <div id="footer"></div>
 
     <script src="js/config.js?v=3"></script>
-    <script src="js/translation.js?v=3"></script>
+    <script src="js/translation.js?v=payment1"></script>
     <script src="js/utils.js"></script>
     <script src="js/auth.js?v=5"></script>
     <script src="js/api_service.js"></script>
@@ -278,7 +278,7 @@ function buildOrderDetail(o) {
                 ${(!blocked && url)
                     ? `<a href="${url}" class="button" target="_blank" rel="noopener" download>${icon('download', 15)}${t('requestDownload')}</a>`
                     : ''}`;
-        } else if (A.showPayment) {
+        } else if (A.showPayment && o.status === 'ready') {
             sideHtml = `<span class="rd-exp locked">${icon('lock', 14)}${t('requestLockedNotice')}</span>`;   // Pronto, aguardando pagamento
         } else if (o.status === 'expired') {
             sideHtml = `<span class="rd-exp expired">${t('requestLinkExpired')}</span>`;
@@ -438,7 +438,7 @@ function buildPaymentSection(o) {
     const A = o.access || {};
     if (o.status === 'cancelled') return '';
     if (o.payment?.status === 'test_approved') return paySection('<div class="rd-hint">Pagamento de teste confirmado. Nenhum download foi liberado.</div>');                 // cancelado: nenhum pagamento
-    // Caixa de pagamento: só em "Pronto", com valor e sem liberação. Pago: apenas o resumo.
+    // Caixa de pagamento: disponibilidade calculada pelo servidor, independente da preparação dos arquivos.
     if (!A.paid && !A.showPayment) return '';
     if (o.externalPayment || o.paymentExternal === true) return buildExternalPaymentSection(o);
 
@@ -473,6 +473,7 @@ function buildPaymentSection(o) {
 
     return paySection(`
         ${methodRow(o)}
+        ${['pending', 'processing'].includes(o.status) ? `<div class="rd-hint">${t('requestPayBeforeLinks')}</div>` : ''}
         <div class="rd-pay" id="rd-pay-card">
             <div class="rd-pay-head">
                 <i class="status-dot ${hasPendingQr ? 'status-dot--live' : 'status-dot--waiting'}"></i>
@@ -825,4 +826,5 @@ function esc(s) {
     </script>
 </body>
 </html>
+
 

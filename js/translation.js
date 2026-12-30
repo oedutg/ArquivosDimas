@@ -518,6 +518,7 @@ const translations = {
         requestStatusCancelled:    'Cancelado',
         requestStatusLabel:        'Status',
  
+        requestPayBeforeLinks:     'Você pode pagar agora. Os arquivos ainda estão em preparação e os links aparecerão neste pedido quando estiverem disponíveis.',
         requestLinkPending:        'Aguardando link...',
         requestLinkDisabled:       'Link temporariamente indisponível',
         requestLinkExpired:        'Link expirado',
@@ -1194,6 +1195,7 @@ const translations = {
         requestStatusCancelled:    'Cancelled',
         requestStatusLabel:        'Status',
  
+        requestPayBeforeLinks:     'You can pay now. The files are still being prepared and the links will appear in this request when available.',
         requestLinkPending:        'Awaiting link...',
         requestLinkDisabled:       'Link temporarily unavailable',
         requestLinkExpired:        'Link expired',

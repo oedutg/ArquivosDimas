@@ -491,8 +491,12 @@ const RequestModule = (() => {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
             _setBusy(false);
-            _renderSuccessStep(data.orderId, data.linksAvailable === true);
             API.clearCartEndOrder();
+            if (data.checkoutAvailable === true) {
+                window.location.assign('request-detail.html?id=' + encodeURIComponent(data.orderId));
+                return;
+            }
+            _renderSuccessStep(data.orderId, data.linksAvailable === true);
         } catch (err) {
             _setBusy(false);
             Utils.showNotification(`${LanguageManager.t('requestError')}: ${err.message}`, 'error');
@@ -734,4 +738,5 @@ if (document.readyState === 'loading') {
 } else {
     RequestModule.init();
 }
+
 

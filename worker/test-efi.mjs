@@ -28,16 +28,18 @@ const DB = {
 };
 
 let paid = false;
+const notifications=[];
 const calls = [];
 const cert = {fetch: (url, opts) => globalThis.fetch(url, opts)};
 const env = {
  DB, GOOGLE_CLIENT_ID: 'test-client', ADMIN_EMAILS: 'admin@example.com',
- PAYMENT_CREDENTIALS_KEY: '1'.repeat(64), EFI_CERT: cert
+ PAYMENT_CREDENTIALS_KEY: '1'.repeat(64), EFI_CERT: cert, TG_NOTIFY_URL:'https://notify.example.com', TG_NOTIFY_SECRET:'test-notify'
 };
 const origin = 'https://test.workers.dev';
 globalThis.fetch = async (url, opts = {}) => {
  const u = String(url), path = u.replace(/^https:\/\/pix(?:-h)?\.api\.efipay\.com\.br/, '');
  calls.push({url: u, opts});
+ if(u==='https://notify.example.com/notify/order'){notifications.push(JSON.parse(opts.body));return Response.json({ok:true});}
  if (u === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({keys: [jwk]});
  if (path === '/oauth/token') {
   assert.equal(opts.headers.Authorization, 'Basic ' + btoa('Client_Id_test:Client_Secret_test'));
@@ -91,12 +93,12 @@ async function login(path, email, sub) {
 }
 const admin = await login('', 'admin@example.com', 'admin');
 const site = await login('/site', 'admin@example.com', 'admin');
-function seedOrder(id) {
+function seedOrder(id, status='ready', withLink=true) {
  const order = {
   id, user: {email: 'admin@example.com', name: 'Test', provider: 'google'},
   contact: {channel: 'email', value: 'admin@example.com'}, lang: 'pt-BR',
-  items: [{id: 'abc123', sport: 'football', label: 'Jogo', link: {url: 'https://example.com/file'}}],
-  notes: '', status: 'ready', createdAt: '2026-12-24T12:00:00Z', updatedAt: '2026-12-24T12:00:00Z',
+  items: [{id: 'abc123', sport: 'football', label: 'Jogo', link: withLink ? {url: 'https://example.com/file'} : null}],
+  notes: '', status, createdAt: '2026-12-24T12:00:00Z', updatedAt: '2026-12-24T12:00:00Z',
   paymentAccessGranted: false, paymentExternal: false
  };
  sql.prepare('INSERT INTO owner_orders(id,data) VALUES(?,?)').run(id, JSON.stringify(order));
@@ -133,12 +135,14 @@ r = await req('/admin/efi-settings/webhook', 'POST', {}, admin);
 assert.equal(r.status, 200, await r.clone().text());
 info = await r.json();
 assert.equal(info.webhook_registered, true);
-const secret = new URL(info.webhook_url).searchParams.get('token');
+const whCall = calls.find(c => c.url.includes('/v2/webhook/'));
+const registeredUrl=JSON.parse(whCall.opts.body).webhookUrl;
+const secret = new URL(registeredUrl).searchParams.get('token');
+assert.notEqual(new URL(info.webhook_url).searchParams.get('token'), secret, 'the API masks the secret');
 assert.ok(secret && secret.length === 64);
 assert.equal(new URL(info.webhook_url).searchParams.has('ignorar'), true);
-const whCall = calls.find(c => c.url.includes('/v2/webhook/'));
 assert.equal(whCall.opts.headers['x-skip-mtls-checking'], 'true');
-assert.equal(whCall.opts.body, JSON.stringify({webhookUrl: info.webhook_url}));
+assert.equal(whCall.opts.body, JSON.stringify({webhookUrl: registeredUrl}));
 
 const settingsGet = await (await req('/admin/efi-settings', 'GET', undefined, admin)).json();
 assert.equal(settingsGet.webhook_url, info.webhook_url);
@@ -183,6 +187,7 @@ order = await (await req('/orders/' + order.id, 'GET', undefined, site)).json();
 assert.equal(order.access.paid, false); // homologação não libera download
 assert.equal(order.payment.status, 'test_approved');
 assert.equal(order.payment.provider, 'efi');
+assert.equal(notifications.length,0,'sandbox must not notify as approved');
 
 // Rota legada /webhooks/efi/pix também funciona
 seedOrder('ORD-22222222-2222-4222-8222-222222222222');
@@ -198,15 +203,45 @@ assert.equal(status2.status, 'test_approved');
 r = await req('/admin/efi-settings', 'PUT', {mode: 'live'}, admin);
 assert.equal(r.status, 200, await r.clone().text());
 assert.equal((await r.json()).webhook_registered, false);
-seedOrder('ORD-44444444-4444-4444-8444-444444444444');
+paid=false;
+seedOrder('ORD-44444444-4444-4444-8444-444444444444','pending',false);
+for(const [id,status] of [['ORD-55555555-5555-4555-8555-555555555555','cancelled'],['ORD-66666666-6666-4666-8666-666666666666','expired'],['ORD-77777777-7777-4777-8777-777777777777','completed']]){
+ seedOrder(id,status,false);
+ const blocked=await (await req('/orders/'+id,'GET',undefined,site)).json();
+ assert.equal(blocked.access.showPayment,false);
+ assert.equal((await req('/efi/create','POST',{orderId:id,cpf:'52998224725'},site)).status,409);
+}
 const liveOrder = await (await req('/orders/ORD-44444444-4444-4444-8444-444444444444', 'GET', undefined, site)).json();
+assert.equal(liveOrder.access.showPayment,true);
+assert.equal(liveOrder.access.showLinks,false);
+assert.equal(liveOrder.items[0].link,null);
 const liveCharge = await (await req('/efi/create', 'POST', {orderId: liveOrder.id, cpf: '52998224725'}, site)).json();
+assert.ok(liveCharge.txid);
+const dup=await (await req('/efi/create','POST',{orderId:liveOrder.id,cpf:'52998224725'},site)).json();
+assert.equal(dup.txid,liveCharge.txid);
+assert.equal(calls.filter(c=>c.url.endsWith('/v2/cob/'+liveCharge.txid)&&c.opts.method==='PUT').length,1);
+assert.equal((await req('/orders/'+liveOrder.id,'PUT',{status:'cancelled'},admin)).status,409);
+assert.equal((await req('/orders/'+liveOrder.id,'PUT',{status:'processing'},admin)).status,200);
+paid=true;
 r = await hook('/webhooks/efi?token=' + encodeURIComponent(secret) + '&ignorar=', liveCharge.txid);
 assert.equal(r.status, 200, await r.clone().text());
 const paidOrder = await (await req('/orders/' + liveOrder.id, 'GET', undefined, site)).json();
 assert.equal(paidOrder.payment.status, 'approved');
+assert.equal((await hook('/webhooks/efi?token='+encodeURIComponent(secret)+'&ignorar=',liveCharge.txid)).status,200);
+assert.equal(notifications.filter(n=>n.event==='payment_approved'&&n.order_id===liveOrder.id).length,1);
 assert.equal(paidOrder.access.paid, true);
-assert.equal(paidOrder.access.showLinks, true);
+assert.equal(paidOrder.status,'processing');
+assert.equal(paidOrder.access.showLinks, false);
+assert.equal((await req('/download/owner/'+liveOrder.id+'/0','GET',undefined,site)).status,403);
+assert.equal((await req('/orders/'+liveOrder.id+'/item/0/link','PUT',{url:'https://example.com/file'},admin)).status,200);
+assert.equal((await req('/orders/'+liveOrder.id+'/links/activate-all','PUT',{expiry_hours:24},admin)).status,200);
+assert.equal((await req('/download/owner/'+liveOrder.id+'/0','GET',undefined,site)).status,403);
+assert.equal((await req('/orders/'+liveOrder.id,'PUT',{status:'ready'},admin)).status,200);
+const delivered=await (await req('/orders/'+liveOrder.id,'GET',undefined,site)).json();
+assert.equal(delivered.access.showLinks,true);
+assert.ok(delivered.items[0].link.proxyUrl);
+assert.equal(delivered.items[0].link.url,undefined);
+assert.equal((await req('/download/owner/'+liveOrder.id+'/0','GET',undefined,site)).status,302);
 const liveStatus = await (await req('/efi/' + liveCharge.txid + '/status', 'GET', undefined, site)).json();
 assert.equal(liveStatus.paid, true);
 r = await req('/admin/efi-settings', 'PUT', {mode: 'sandbox'}, admin);
